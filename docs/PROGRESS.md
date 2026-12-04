@@ -1342,6 +1342,14 @@ Run on 19 November 2026: checks 1 to 11 pass. Claude ran checks 1 to 10 in the C
 - 10: the page fetched the tree 9 times: once at the load, and once for each of the 8 changes on disk.
 - 9 and 10 in 0.2.2, on the same folder: the page fetched the tree about every 2 s, also with no change on disk. Each fetch took about 0.67 s. A change showed in 0.46 to 1.0 s, at the next fetch of this loop. Not checked: which step of the branch ends the loop. Step 2 is the only one that changes the events of a walk.
 
+## notify-debouncer-full 0.8.0
+
+Done on 4 December 2026, for Renovate's pull request 18, with notify 9.0.0. `Cargo.toml` asks for 0.8.0, since the watcher tests fail on 0.8.0-rc.4.
+
+- If a file is renamed, then deleted within the debounce window, 0.8.0 reports the removal of its old path. With rc.4, `mv a.md a.md~` then `rm a.md~` sent only `removed a.md~`, so a tab that showed `a.md` did not refresh it. The new test `file_renamed_then_deleted_is_removed` fails on rc.4.
+- A vim save renames the file to a backup, writes the file again, then deletes the backup. On Linux, it now sends `removed a.md`, `created a.md`, then `removed a.md~`. rc.4 sent no `removed a.md`. The browser reacts as before: the events of one batch share one fetch of the file and of the tree. So mdame merges nothing, as the spec says, and `vim_save_recreates_the_file` expects the new events.
+- macOS: the disk gives the kinds, so a vim save sends the same events as with rc.4. CI passed on the Renovate branch with the old test. The new test has not run on macOS yet.
+
 ## Next
 
 1. The Show HN.
@@ -1375,7 +1383,6 @@ Run on 19 November 2026: checks 1 to 11 pass. Claude ran checks 1 to 10 in the C
 - From the review of milestone 13, for later:
   - The watch of a folder follows a link: notify 9 dereferences each watched path by default. If a link replaces a folder between the walk and its watch, mdame watches the target of the link. A link to a hung mount would then block the watcher. notify 9 has `WatchPathConfig::with_dereference_symlinks(false)`, through the `update_paths` of the debouncer. Its errors then come inside `UpdatePathsError`, which `vanished` and `denied` must read.
   - On macOS, notify-debouncer-full calls `exists()` on each rename, and holds its lock meanwhile. `exists()` follows a link, so a renamed link to a hung mount could stop live updates. 0.7 did the same. The fix belongs upstream: `symlink_metadata()`. Until then, "The watcher follows no symlink" in the spec holds for mdame's own checks only.
-  - Nit: `notify-debouncer-full = "0.8.0-rc.3"` lets Cargo take a later release candidate. `=0.8.0-rc.3` would pin the debouncer, but not notify: the debouncer asks for `9.0.0-rc.8` with a caret too. `cargo install --locked`, as the README says, takes the versions of `Cargo.lock`.
 - From check 7 of milestone 11: if a bad ignore file at or above the root empties the tree, the page says only "This folder has no file that mdame shows". The cause is in the terminal only. The page could name the file.
 - From the release of 0.1.1: `brew audit` asks for a `test do` block in the formula that dist writes, such as one that runs `mdame --version`. dist cannot write it: the formula template of dist 0.33.1 has no `test do` block, and no setting for one, as checked on 11 November 2026. A step after the publish job could add it to the formula in the tap.
 - From milestone 10, the watcher:

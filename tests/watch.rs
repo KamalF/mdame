@@ -172,7 +172,21 @@ async fn vim_save_recreates_the_file() {
     fs::write(&file, "# Saved\n").unwrap();
     fs::remove_file(&backup).unwrap();
     watched
-        .assert_next(&[created("a.md"), removed("a.md~")])
+        .assert_next(per_os(
+            &[removed("a.md"), created("a.md"), removed("a.md~")],
+            &[created("a.md"), removed("a.md~")],
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn file_renamed_then_deleted_is_removed() {
+    let mut watched = Watched::new(&[A]);
+    let backup = watched.path("a.md~");
+    fs::rename(watched.path("a.md"), &backup).unwrap();
+    fs::remove_file(&backup).unwrap();
+    watched
+        .assert_next(&[removed("a.md"), removed("a.md~")])
         .await;
 }
 

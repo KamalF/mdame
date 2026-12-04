@@ -883,7 +883,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@codemirror/commands 6.11.1 (MIT)
+@codemirror/commands 6.11.2 (MIT)
 Source: git+https://code.haverbeke.berlin/codemirror/commands.git
 ========================================================================
 
@@ -1207,7 +1207,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@codemirror/lang-markdown 6.5.2 (MIT)
+@codemirror/lang-markdown 6.5.3 (MIT)
 Source: git+https://code.haverbeke.berlin/codemirror/lang-markdown.git
 ========================================================================
 
@@ -1585,7 +1585,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@codemirror/merge 6.12.3 (MIT)
+@codemirror/merge 6.13.0 (MIT)
 Source: git+https://code.haverbeke.berlin/codemirror/merge.git
 ========================================================================
 
@@ -1693,7 +1693,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@codemirror/view 6.43.15 (MIT)
+@codemirror/view 6.44.2 (MIT)
 Source: git+https://code.haverbeke.berlin/codemirror/view.git
 ========================================================================
 
@@ -4698,7 +4698,7 @@ Redistribution and use in source and binary forms, with or without modification,
 This software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.
 
 ========================================================================
-mermaid 12.3.0 (MIT)
+mermaid 12.4.1 (MIT)
 Source: https://github.com/mermaid-js/mermaid
 ========================================================================
 

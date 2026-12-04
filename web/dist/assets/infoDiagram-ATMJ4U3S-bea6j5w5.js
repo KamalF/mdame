@@ -1,0 +1,2 @@
+import{e,n,B,W}from"./main-h158t1p0.js";import{oe}from"./main-nbsch8cs.js";var i={parse:e(async(r)=>{let t=await oe("info",r);n.debug(t)},"parse")},s={version:"12.4.1"},p=e(()=>s.version,"getVersion"),g={getVersion:p},m=e((r,t,o)=>{n.debug(`rendering info diagram
+`+r);let a=W(t);B(a,100,400,!0),a.append("g").append("text").attr("x",100).attr("y",40).attr("class","version").attr("font-size",32).style("text-anchor","middle").text(`v${o}`)},"draw"),v={draw:m},y={parser:i,db:g,renderer:v};export{y as diagram};

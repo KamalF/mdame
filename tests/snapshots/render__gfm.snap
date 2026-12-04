@@ -25,11 +25,11 @@ A bare link: <a data-sourcepos="4:14-4:32" href="https://example.com">https://ex
 </table>
 <ul data-sourcepos="11:1-12:24">
 <li data-sourcepos="11:1-11:32"><input checked="" disabled="" type="checkbox"> Tasks render as checkboxes</li>
-<li data-sourcepos="12:1-13:0"><input disabled="" type="checkbox"> Unchecked ones too</li>
+<li data-sourcepos="12:1-12:24"><input disabled="" type="checkbox"> Unchecked ones too</li>
 </ul>
 <ol data-sourcepos="14:1-15:9">
 <li data-sourcepos="14:1-14:8">First</li>
-<li data-sourcepos="15:1-16:0">Second</li>
+<li data-sourcepos="15:1-15:9">Second</li>
 </ol>
 <pre data-sourcepos="17:1-19:3"><code class="language-rust">fn main() {}
 </code></pre>

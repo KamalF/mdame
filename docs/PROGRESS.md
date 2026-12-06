@@ -24,9 +24,9 @@ One commit at a time. Claude writes the code and its tests, and runs fmt, clippy
 | 12 | Later items for 0.2.0, then Show HN | Done 11 November 2026, merged into `main` the same day; 0.2.0 released the same day, and the Show HN is next | 45, with the review and checklist fixes |
 | 13 | Fixes for 0.2.1 | Done 12 November 2026, merged into `main` the same day; 0.2.1 released the same day | 25, with the review fixes |
 | 14 | Performance, released as 0.2.2 | Done 12 November 2026, merged into `main` the same day through pull request 13; 0.2.2 released the same day | 13, with the review fixes |
-| 15 | Handoff and keys, for 0.3.0 | Scope decided 10 November 2026, the release of 0.3.0 on 11 November; renumbered from 14 on 12 November | 6 items |
+| 15 | Handoff and keys, for 0.3.0 | Scope decided 10 November 2026, the release of 0.3.0 on 11 November; renumbered from 14 on 12 November. Scope widened on 6 December 2026, and started the same day | |
 
-Milestone 15 has no plan yet: its 6 items are in the build order of `docs/SPEC.md`. It ends with the release of 0.3.0.
+Milestone 15 ends with the release of 0.3.0.
 
 ## Milestone 1: skeleton
 
@@ -1350,11 +1350,37 @@ Done on 4 December 2026, for Renovate's pull request 18, with notify 9.0.0. `Car
 - A vim save renames the file to a backup, writes the file again, then deletes the backup. On Linux, it now sends `removed a.md`, `created a.md`, then `removed a.md~`. rc.4 sent no `removed a.md`. The browser reacts as before: the events of one batch share one fetch of the file and of the tree. So mdame merges nothing, as the spec says, and `vim_save_recreates_the_file` expects the new events.
 - macOS: the disk gives the kinds, so a vim save sends the same events as with rc.4. CI passed on the Renovate branch with the old test. The new test has not run on macOS yet.
 
+## Milestone 15: handoff and keys
+
+Decided on 6 December 2026. Kamal will not work on mdame for a while, so items left out of 0.3.0 wait a long time. The milestone runs without him: Claude decides the design of each item, writes each commit and its message, and records each decision here and in `docs/SPEC.md`. There is no quiz. Kamal comes back to push the branch, merge its pull request and release 0.3.0. `docs/SPEC.md` holds the scope: milestone 15 in the build order.
+
+- The branch `m15-handoff-keys` starts from `main`, after the release of 0.2.3 and the update to notify-debouncer-full 0.8.0.
+- Decided by Kamal: the handoff opens a new browser tab on the running mdame, through a one-use link, then exits. Vim mode adds `@replit/codemirror-vim`. In vim mode, `:w` saves, `:q` closes the editor, and Esc belongs to vim.
+- No browser check runs on Kamal's server. The checks run in a headless Chromium, in the same command as a server built from the library, as in milestone 14. macOS gets no check by hand: CI runs the tests on its macOS runner once Kamal pushes.
+
+The items, in the order of the work:
+
+1. Read-only mode, `--read-only`.
+2. New file with `n`.
+3. Copy as quote, with `q`.
+4. Custom key bindings, in a `[keys]` table of `config.toml`.
+5. Vim key bindings in the editor, as a toggle.
+6. The handoff to a running mdame.
+7. On macOS, a tab and the editor follow a renamed file.
+8. `e` opens the editor where the view is, and Esc shows the view where the editor was.
+9. The content of a closed `<details>` counts as hidden, for the scroll sync, the outline and the change bars.
+10. An empty tree names the ignore file that emptied it.
+11. The nits of the image paste, from the review of milestone 12.
+12. A timeout for idle connections and for slow request headers.
+13. Opens that a FIFO cannot block.
+14. Watches that follow no link.
+15. A simplify pass, then the review loop, then the checks in headless Chromium.
+16. Release 0.3.0: Kamal pushes, merges and publishes, with a runbook.
+
 ## Next
 
-1. The Show HN.
-2. The comment cleanup: Kamal merges its pull request, and releases 0.2.3.
-3. Milestone 15: handoff and keys, for 0.3.0.
+1. Milestone 15: handoff and keys, for 0.3.0.
+2. The Show HN.
 
 ## Open points
 

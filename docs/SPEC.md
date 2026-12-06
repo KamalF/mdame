@@ -106,7 +106,7 @@ v1 is the owner's Keep list from the feature checklist, plus a few nearly free i
 
 ### Later, by cost
 
-Milestone 12 takes six small items and two medium ones: arrow keys in the sidebar tree, side-by-side diff, the mono toggle, the Catppuccin and Minimal themes, the print stylesheet, word count, wide blocks, and pasting or dropping an image. Milestone 15 takes custom key bindings, new file with `n`, vim key bindings, read-only mode, and the handoff to a running mdame. Copy as quote is a candidate for milestone 15. Toasts and the launchd service wait.
+Milestone 12 takes six small items and two medium ones: arrow keys in the sidebar tree, side-by-side diff, the mono toggle, the Catppuccin and Minimal themes, the print stylesheet, word count, wide blocks, and pasting or dropping an image. Milestone 15 takes custom key bindings, new file with `n`, vim key bindings, read-only mode, copy as quote, and the handoff to a running mdame. Toasts and the launchd service wait.
 
 | Item | Cost | Notes |
 | --- | --- | --- |
@@ -117,12 +117,12 @@ Milestone 12 takes six small items and two medium ones: arrow keys in the sideba
 | Side-by-side diff in diff mode | Small | `MergeView` from `@codemirror/merge`, already a dependency, as a toggle beside the inline diff, remembered in `localStorage`. It needs width: with the sidebar open, each pane gets about 370 px on a 1280 px window |
 | Mono toggle | Small | Content in `--font-mono` at `--content-width-mono`; out of v1 on 29 October 2026 |
 | Toasts | Small | At the bottom of the page, once a feature needs them; out of v1 on 29 October 2026 |
-| Vim key bindings in the editor, as a toggle | Small | `@replit/codemirror-vim`; the choice lives in `localStorage` |
+| Vim key bindings in the editor, as a toggle | Small | `@replit/codemirror-vim`, loaded only when the toggle is on; the choice lives in `localStorage`. `:w` saves and `:q` closes the editor. Esc belongs to vim: it goes back to normal mode |
 | Print stylesheet | Small | Ctrl+P prints the content alone, without the sidebar and the status bar; the browser can print to PDF. See Print under Design decisions |
 | Word count and reading time in the status bar | Small | For the open file: see Word count under Design decisions |
 | Read-only mode, `--read-only` | Small | The write routes (save, create, restore, image) answer 403, and `/api/state` tells the page to hide the editor. For a LAN share, or a folder that you only watch |
-| Copy as quote | Small | Maybe, so only a candidate for milestone 15. With `q`, a selection in the view copies as a markdown quote of its source lines, with `path:line`, to paste into an agent |
-| Handoff to a running mdame | Medium | `mdame <file>`, in a folder that a running mdame serves, opens the file in that mdame's tabs and exits. Two designs: a lock file per instance in the state folder and an `open` event to the tabs, or a check of ports 4891–4900 and a new browser tab on the running server. Either needs a flag for agents, so that a call with no mdame running fails instead of serving. Out of v1 on 3 November 2026: the list of changes covers the agent loop |
+| Copy as quote | Small | With `q`, a selection in the view copies as a markdown quote of its source lines, with `path:line`, to paste into an agent |
+| Handoff to a running mdame | Medium | `mdame <file>`, in a folder that a running mdame serves, opens the file in that mdame's tabs and exits. Two designs: a lock file per instance in the state folder and an `open` event to the tabs, or a check of ports 4891–4900 and a new browser tab on the running server. Either needs a flag for agents, so that a call with no mdame running fails instead of serving. Out of v1 on 3 November 2026: the list of changes covers the agent loop. Decided on 6 December 2026: a new browser tab on the running mdame, as a first start opens |
 | Wide blocks | Medium | Tables, code blocks, diagrams and images grow past the text column, into the room beside it, and the text keeps its width. The outline keeps its place: see Wide blocks under Design decisions |
 | launchd service (`mdame service …`) | Medium | macOS only, a plist template |
 | Paste or drop an image into the editor | Medium | The image is saved beside the file and linked at the cursor: see Design decisions |
@@ -676,7 +676,8 @@ Ten milestones for v1, released as 0.1.0, then two more before the Show HN, and 
 14. **Performance.** The open points of medium and large impact on performance: the preview of a text over 1 MB, the word count, the outline's highlight, the scroll sync, the morph of the view, a virtual tree, the tree's refetch, and the opening of a search result.
    - Then release 0.2.2.
    - Done when: each fix has its measure before and after, and the manual checklist on `mdn/content` and on the test files confirms them.
-15. **Handoff and keys.** Read-only mode, custom key bindings, new file with `n`, vim key bindings, the handoff to a running mdame, and a tab that follows a renamed file on macOS, a known issue of live updates. Maybe copy as quote. Then release 0.3.0.
+15. **Handoff and keys.** Read-only mode, custom key bindings, new file with `n`, vim key bindings, copy as quote, the handoff to a running mdame, and a tab that follows a renamed file on macOS, a known issue of live updates. Open points of the view and the editor: `e` opens the editor where the view is, the content of a closed `<details>` counts as hidden, an empty tree names the bad ignore file, and the nits of the image paste. Open points of security, for LAN shares: a timeout for idle connections and slow headers, opens that a FIFO cannot block, and watches that follow no link. Then release 0.3.0.
+   - Done when: each item has its tests, the review loop finds nothing left to fix, and the checks in headless Chromium pass. CI passes on Linux and macOS once Kamal pushes.
 
 After milestone 15, toasts and the launchd service wait.
 
@@ -745,6 +746,7 @@ After milestone 15, toasts and the launchd service wait.
 | The comment cleanup releases 0.2.3, after its review loop and its manual checks | 18 November 2026 |
 | The checks of the ignore files follow each path one name at a time, and refuse it as soon as it enters a file system of the kernel. Not `openat2` with `RESOLVE_NO_MAGICLINKS`: a path to `/proc/self/fd/<n>` for a number that nothing has open yet fails before any magic link, so it passes the check, then leads the walker into its own folder `<n>` | 18 November 2026 |
 | notify-debouncer-full 0.8.0 replaces 0.8.0-rc.4. If a file is renamed, then deleted within the debounce window, 0.8.0 reports the removal of its old path, which rc.4 lost. A vim save then sends `removed` before `created`. mdame sends both, since the browser reacts as before | 4 December 2026 |
+| Milestone 15 takes its six items, copy as quote, four open points of the view and the editor, and three open points of security for LAN shares. Items left out wait a long time: Kamal will not work on mdame for a while. The milestone runs without him: Claude decides each design and records it. The handoff opens a new browser tab on the running mdame. Vim mode adds `@replit/codemirror-vim` | 6 December 2026 |
 
 ### Review log, 14 October 2026
 

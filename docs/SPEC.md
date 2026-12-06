@@ -110,7 +110,7 @@ Milestone 12 takes six small items and two medium ones: arrow keys in the sideba
 
 | Item | Cost | Notes |
 | --- | --- | --- |
-| Custom key bindings | Small | A `[keys]` table in `config.toml` mapping action names to keys, sent in `/api/state`; `keys.ts` builds its map from it with the defaults as fallback. Two actions on one key stop mdame at start |
+| Custom key bindings | Small | A `[keys]` table in `config.toml` mapping action names to keys, sent in `/api/state`; `keys.ts` builds its map from it. Two actions on one key stop mdame at start. Done in milestone 15: the server merges the table with the defaults, since it needs them to find two actions on one key, and sends every action. See Config under On-disk formats |
 | Alternative built-in themes: Catppuccin (Latte, Frappé, Macchiato, Mocha) and Minimal | Small | Extra CSS files. Catppuccin from its official palette and style guide, with `subtext1` as muted text in Latte (5.53:1; `subtext0` fails at 4.37). Minimal from its default HSL formulas, with Primer's code colours since it has none. Colours that fail the contrast checks are adjusted: see Design decisions. Both MIT |
 | New file with `n`, new-file editor | Small | Reuses the folder hover action. Done in milestone 15: the dialog starts in the folder of the focused row of the tree, else in the folder of the open file |
 | Arrow keys in the sidebar tree | Small | ↑↓ move between the visible rows. → opens a folder, or moves to its first row if it is open. ← closes a folder, or moves to the parent folder. Enter opens the file. As in the WAI-ARIA tree pattern. The filter's ↑↓ stay as they are |
@@ -335,7 +335,7 @@ The browser is a single page that talks JSON to `/api`, gets raw workspace files
 | `GET /assets/*` | Bundled JS and CSS, and the licences of the bundled packages | embedded files, with ETag |
 | `GET /themes/{name}.css` | The user theme of that name, else the built-in | CSS |
 | `GET /raw/*path` | Workspace images, and other files as plain text | images with their type, anything else as `text/plain`; always sandboxed (see Security); 413 over 64 MB, since the file is read whole |
-| `GET /api/state` | Workspace as `{root, start}`, version, `themes`: the built-ins, then the user themes by name, and `read_only`. The themes folder is read at each request | JSON |
+| `GET /api/state` | Workspace as `{root, start}`, version, `themes`: the built-ins, then the user themes by name, `read_only`, and `keys`: the keys of each action of the page, from `[keys]` in `config.toml` and the defaults. The themes folder is read at each request | JSON |
 | `GET /api/tree` | Nested folder tree. Only viewable files (see Rendering); folders with none are left out. `.gitignore` rules apply even outside a git repository. A folder's `modified` is that of its newest file; a file has a `family` (`markdown`, `text`, `data`, `table`, `diagram`, `image`) that picks its icon and its rendering | `{name, path, kind, family, modified, children}` |
 | `GET /api/file?path=` | Rendered file: `html`, `source`, `family`, `modified`, `size`, `too_large`, and `editable`, whether the page offers the editor. `source` is the text that was rendered, for the change bars; it is `null` for an image and for a file over 1 MB. 404 `not_found` for a missing file; 404 `not_viewable` for a file that exists with no family, so the page can offer the raw file | JSON |
 | `GET /api/source?path=` | Editor source, in one request: text and its version together; 413 over 8 MB, and 404 `not_viewable` for a file that the editor may not open (below) or that is not UTF-8 | `{content, modified}` with `ETag: "<content hash>"` |
@@ -464,7 +464,19 @@ mdame keeps its own files and imports nothing from mdlive, so it starts with no 
 
 ```toml
 snapshots_per_file = 20
+
+[keys]
+edit = "e"
+revisions = ["h", "r"]
+new_file = "n"
+quote = "q"
+search = "s"
+filter = "/"
+sidebar = "b"
+help = "?"
 ```
+
+Each action of `[keys]` takes a key or a list of keys. A key is one character that a key press types, Shift included, such as `E` or `?`: not a space, and not a control character. An action that the table leaves out keeps its default keys. A misspelled action, two actions on one key, or a key that is not one character, stop mdame at start with the error: the page could not tell which action a key press means. The keys of the editor and of the sidebar tree, such as Esc, Ctrl+S and the arrows, stay as they are.
 
 **Token.** On loopback, mdame keeps the token in `<state folder>/token`, mode 0600, so that the cookie of a tab or a bookmark still works after a restart. The first start makes the file. A token file that others can read, or that holds no token, gives a warning, and the token then lasts one run: delete the file to fix it. Deleting the file also locks every browser out, from the next start on. Beyond loopback, the token is new at each start, since its URL goes to other devices. mdame makes the state folder 0700 before it writes the token there. If it cannot, the token lasts one run.
 
@@ -511,6 +523,8 @@ The front end is a small single-page app in TypeScript ES modules, bundled into 
 | `q` | Copy the lines of the selection as a markdown quote, with their path |
 | `s` | Search the contents of the files |
 | `?` | Shortcut help |
+
+The letter keys and `/` and `?` are the defaults of the `[keys]` table in `config.toml` (see On-disk formats). The shortcut help, the tooltips and the placeholder of the filter name the keys that the table sets.
 
 Shortcuts are ignored while typing in an input or CodeMirror, while a dialog is open, and when a modifier other than the listed ones is held. `keys.ts` implements this as one `keydown` listener and a map from key to handler. Esc and Cmd/Ctrl+S have their own listeners, since they must work inside CodeMirror: CodeMirror uses Esc first, to clear a selection or to close its search panel or completion list. Otherwise Esc closes the revisions panel first, then the editor, unless a dialog, a menu or the sidebar overlay is open. Cmd/Ctrl+S saves from anywhere on the page.
 

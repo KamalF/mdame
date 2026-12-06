@@ -148,6 +148,18 @@ such a file is in the folder that mdame opens, or in a folder above it, the
 tree is empty.
 
 For the keyboard shortcuts, press `?` or click the keyboard button in the status bar.
+To change the keys of the page, such as `e` to edit, add a `[keys]` table to
+`~/.config/mdame/config.toml`, and restart mdame:
+
+```toml
+[keys]
+edit = "i"
+revisions = ["h", "r"]
+```
+
+The actions are `edit`, `revisions`, `new_file`, `quote`, `search`, `filter`,
+`sidebar` and `help`. If two actions have the same key, mdame stops at start
+and says which.
 
 ## Compared with VS Code
 

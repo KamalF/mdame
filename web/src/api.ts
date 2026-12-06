@@ -1,3 +1,5 @@
+import type { Bindings } from "./keys.ts";
+
 /** What `/api/state` answers. */
 export interface State {
   version: string;
@@ -6,6 +8,8 @@ export interface State {
   themes: string[];
   /** `--read-only`: the routes that write answer 403. */
   read_only: boolean;
+  /** The keys of each action of the page. */
+  keys: Bindings;
 }
 
 export interface Workspace {

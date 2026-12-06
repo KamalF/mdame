@@ -14,12 +14,49 @@ export function isPlainClick(event: MouseEvent): boolean {
   return !(event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0);
 }
 
-/** The keys of `bindKeys`. The shortcut help lists each one. */
-export const PAGE_KEYS = ["e", "h", "r", "n", "q", "s", "/", "b", "?"] as const;
+/** The actions of `bindKeys`. Their keys come from the `[keys]` table of
+ * `config.toml`, through `/api/state`. The shortcut help lists each one. */
+export const ACTIONS = [
+  "edit",
+  "revisions",
+  "new_file",
+  "quote",
+  "search",
+  "filter",
+  "sidebar",
+  "help",
+] as const;
+export type Action = (typeof ACTIONS)[number];
+export type Bindings = Record<Action, string[]>;
 
-export function bindKeys(map: Record<(typeof PAGE_KEYS)[number], () => void>) {
+let bindings: Bindings | undefined;
+
+export function setBindings(keys: Bindings) {
+  bindings = keys;
+}
+
+/** The first key of `action`, to name it in a tooltip or a note. */
+export function firstKey(action: Action): string {
+  return bindings?.[action]?.[0] ?? "";
+}
+
+/** `label`, with the first key of `action`, as a tooltip. */
+export function hint(label: string, action: Action): string {
+  const key = firstKey(action);
+  return key ? `${label} (${key})` : label;
+}
+
+/** The handler of each key. */
+export function keyMap(handlers: Record<Action, () => void>, keys: Bindings) {
+  const map = new Map<string, () => void>();
+  for (const action of ACTIONS) for (const key of keys[action] ?? []) map.set(key, handlers[action]);
+  return map;
+}
+
+export function bindKeys(handlers: Record<Action, () => void>) {
+  const map = keyMap(handlers, bindings!);
   addEventListener("keydown", (event: KeyboardEvent) => {
-    const handler = (map as Record<string, () => void>)[event.key];
+    const handler = map.get(event.key);
     if (!handler || !shouldHandle(event)) return;
     if (document.querySelector("dialog[open]")) return;
     event.preventDefault();

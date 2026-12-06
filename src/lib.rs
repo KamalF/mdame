@@ -3,6 +3,7 @@ pub mod config;
 pub mod document;
 pub mod error;
 pub mod history;
+pub mod keys;
 pub mod render;
 pub mod search;
 pub mod server;

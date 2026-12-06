@@ -2,7 +2,7 @@ import uFuzzy from "@leeoniya/ufuzzy";
 import { send } from "./api.ts";
 import { copyButton } from "./copy.ts";
 import { fileIcon, icon, iconButton } from "./icons.ts";
-import { isPlainClick, shouldHandle } from "./keys.ts";
+import { firstKey, hint, isPlainClick, shouldHandle } from "./keys.ts";
 import { load, store } from "./storage.ts";
 
 /** A node of `/api/tree`. `modified` is in Unix seconds; for a folder, its newest file. */
@@ -284,7 +284,7 @@ export async function mount(
   if (!SORTS.includes(order)) order = "name-asc";
 
   const filter = document.createElement("input");
-  filter.placeholder = "Filter  /";
+  filter.placeholder = `Filter  ${firstKey("filter")}`;
   filter.setAttribute("aria-label", "Filter files");
   filter.autocomplete = "off";
   filter.spellcheck = false;
@@ -295,7 +295,7 @@ export async function mount(
   sortButton.className = "mdame-icon-button";
   const header = document.createElement("div");
   header.className = "mdame-sidebar-header";
-  const searchButton = iconButton("Search in files", "search", onSearch, "Search in files (s)");
+  const searchButton = iconButton("Search in files", "search", onSearch, hint("Search in files", "search"));
   const newFile = newFileButton("");
   header.append(filterField, searchButton, ...(newFile ? [newFile] : []), sortButton);
   const list = document.createElement("ul");

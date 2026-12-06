@@ -1,4 +1,4 @@
-import { send } from "./api.ts";
+import { fetchSource, type Source } from "./api.ts";
 import { isWithin, type LiveEvent } from "./live.ts";
 
 /**
@@ -14,14 +14,11 @@ export const WINDOW_MS = 2000;
  * a folder that moves on macOS gives a `created` for each file in it. */
 const MAX_CANDIDATES = 10;
 
-interface Arrival {
-  path: string;
-  at: number;
-}
-
 /** The paths that live events created lately, each with its time. */
 export class Arrivals {
-  #list: Arrival[] = [];
+  /** In the order of their times: `at` only grows, and a path that comes
+   * again moves to the end. */
+  #times = new Map<string, number>();
 
   /** Keeps the path that `event` created, at `at`. A rename creates its
    * new path too: a program can write a file through a temporary file. */
@@ -30,16 +27,20 @@ export class Arrivals {
     if (path === null) return false;
     // A file that went WINDOW_MS ago may have moved to a path that
     // appeared WINDOW_MS before it went.
-    this.#list = this.#list.filter((kept) => kept.path !== path && at - kept.at <= 2 * WINDOW_MS);
-    this.#list.push({ path, at });
+    for (const [kept, time] of this.#times) {
+      if (at - time <= 2 * WINDOW_MS) break;
+      this.#times.delete(kept);
+    }
+    this.#times.delete(path);
+    this.#times.set(path, at);
     return true;
   }
 
   /** The paths where `gone`, which went at `at`, may have moved. */
   candidates(gone: string, at: number): string[] {
-    const near = this.#list
-      .filter((arrival) => Math.abs(arrival.at - at) <= WINDOW_MS)
-      .map((arrival) => arrival.path)
+    const near = [...this.#times]
+      .filter(([, time]) => Math.abs(time - at) <= WINDOW_MS)
+      .map(([path]) => path)
       // The file itself, or a folder that holds it, came back: no move.
       .filter((path) => !isWithin(gone, path));
     if (near.length <= MAX_CANDIDATES) return near;
@@ -64,12 +65,6 @@ export function onlyMatch(matches: string[]): string | null {
   return matches.length === 1 ? matches[0] : null;
 }
 
-/** What `/api/source` answers for a candidate, with its `ETag`. */
-export interface Found {
-  content: string;
-  version: string;
-}
-
 /** The view or the editor: the path of its file, and how it follows the
  * file to a new path. */
 export interface Follower {
@@ -81,7 +76,7 @@ interface Gone {
   path: string;
   at: number;
   /** Whether a candidate holds what the follower showed. */
-  same: (found: Found) => boolean;
+  same: (found: Source) => boolean;
 }
 
 /** Pairs the removal of the open file with the creation of a new path. */
@@ -106,7 +101,7 @@ export class Moves {
   /** `follower` found its file at `path` gone. It follows the one new file
    * that `same` accepts, now or once that file appears. Gives whether it
    * followed now. */
-  gone(follower: Follower, path: string, same: (found: Found) => boolean): Promise<boolean> {
+  gone(follower: Follower, path: string, same: (found: Source) => boolean): Promise<boolean> {
     const gone = { path, at: performance.now(), same };
     this.#gone.set(follower, gone);
     return this.#follow(follower, gone);
@@ -145,22 +140,12 @@ export class Moves {
 /** Where the file went: the one candidate whose `/api/source` `same`
  * accepts. A path that is gone, a folder, an image or no file that mdame
  * shows, matches nothing. */
-async function findMove(paths: string[], same: (found: Found) => boolean): Promise<string | null> {
-  const found = await Promise.all(paths.map(fetchFound));
+async function findMove(paths: string[], same: (found: Source) => boolean): Promise<string | null> {
+  const found = await Promise.all(paths.map((path) => fetchSource(path).catch(() => null)));
   return onlyMatch(
     paths.filter((_, index) => {
       const one = found[index];
       return one !== null && same(one);
     }),
   );
-}
-
-async function fetchFound(path: string): Promise<Found | null> {
-  try {
-    const response = await send("GET", `/api/source?path=${encodeURIComponent(path)}`);
-    const { content } = await response.json();
-    return { content, version: response.headers.get("ETag")! };
-  } catch {
-    return null;
-  }
 }

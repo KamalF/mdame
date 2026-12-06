@@ -19,15 +19,18 @@ export async function copy(button: HTMLElement, { label, iconName, text }: CopyO
     button.replaceChildren(icon("check"));
   } catch {
     button.replaceChildren(icon("cross"));
-    // The clipboard API exists only on secure pages: localhost, not a LAN address.
-    button.title = isSecureContext
-      ? "Copy failed"
-      : "Copy failed: the clipboard works only through localhost";
+    button.title = copyFailure();
   }
   setTimeout(() => {
     button.replaceChildren(icon(iconName));
     button.title = label;
   }, 1200);
+}
+
+/** Why a copy failed. The clipboard API exists only on secure pages:
+ * localhost, not a LAN address. */
+export function copyFailure(): string {
+  return isSecureContext ? "Copy failed" : "Copy failed: the clipboard works only through localhost";
 }
 
 /** Safari refuses a write that starts after the click's turn, such as one

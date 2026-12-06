@@ -28,11 +28,14 @@ export interface FileView {
   editable: boolean;
 }
 
-export function message(el: HTMLElement, text: string) {
-  const line = document.createElement("p");
-  line.className = "mdame-placeholder";
-  line.textContent = text;
-  el.replaceChildren(line);
+export function message(el: HTMLElement, ...texts: string[]) {
+  const lines = texts.map((text) => {
+    const line = document.createElement("p");
+    line.className = "mdame-placeholder";
+    line.textContent = text;
+    return line;
+  });
+  el.replaceChildren(...lines);
 }
 
 let request = 0;
@@ -443,17 +446,16 @@ export function forget(editing: string | null = null) {
  * maybe since a bad ignore file emptied the tree, as `refused` says. */
 export function showNothing(el: HTMLElement, empty: boolean, refused?: string) {
   forget();
+  if (!empty) {
+    message(el, "Choose a file in the sidebar.");
+    return;
+  }
+  const reason = refused === undefined ? [] : [`mdame left out the whole folder, because ${refused}.`];
   message(
     el,
-    empty
-      ? "This folder has no file that mdame shows: markdown, text, JSON, YAML, TOML, GraphQL, CSV, Mermaid or images. Files that .gitignore hides are left out."
-      : "Choose a file in the sidebar.",
+    "This folder has no file that mdame shows: markdown, text, JSON, YAML, TOML, GraphQL, CSV, Mermaid or images. Files that .gitignore hides are left out.",
+    ...reason,
   );
-  if (!empty || refused === undefined) return;
-  const reason = document.createElement("p");
-  reason.className = "mdame-placeholder";
-  reason.textContent = `mdame left out the whole folder, because ${refused}.`;
-  el.append(reason);
 }
 
 /** Scrolls to the heading or footnote that the URL's `#…` names, or to

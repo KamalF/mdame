@@ -132,18 +132,15 @@ export function pasteImages(path: () => string, report: (error: string | null) =
     const markdown = path();
     const folder = markdown.slice(0, markdown.lastIndexOf("/") + 1);
     pending.add(place);
-    const previous = turn;
-    let done = () => {};
-    turn = new Promise((resolve) => (done = resolve));
-    const links = await save(folder, files, name);
-    await previous;
-    // Its own links do not move it.
-    pending.delete(place);
-    try {
+    const saved = save(folder, files, name);
+    const inserted = turn.then(async () => {
+      const links = await saved;
+      // Its own links do not move it.
+      pending.delete(place);
       if (links.length > 0) insert(view, place, links);
-    } finally {
-      done();
-    }
+    });
+    turn = inserted.catch(() => {});
+    await inserted;
   }
 
   function insert(view: EditorView, place: Place, links: string[]) {
@@ -176,7 +173,7 @@ export function pasteImages(path: () => string, report: (error: string | null) =
   }
 
   const follow = EditorView.updateListener.of((update) => {
-    if (!update.docChanged) return;
+    if (!update.docChanged || pending.size === 0) return;
     const links = update.transactions.map((tr) => tr.annotation(filled)).find((range) => range);
     for (const place of pending) Object.assign(place, mapPlace(place, update.changes, links));
   });

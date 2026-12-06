@@ -88,6 +88,7 @@ pub fn on(workspace: Workspace, events: broadcast::Sender<Event>) -> AppState {
         // Missing: no user theme.
         themes_dir: Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-themes"),
         events,
+        read_only: false,
     }
 }
 

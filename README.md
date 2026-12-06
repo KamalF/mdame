@@ -127,6 +127,9 @@ lists the options.
   restores them. Its diff mode shows them inline or side by side. It also
   shows the version that you last saw, and restores it. The revisions live in
   a `.mdame` folder at the root, which holds its own `.gitignore`.
+- With `--read-only`, mdame refuses every change to the files, and offers no
+  editor: for a folder that you only watch, or that you share on your network
+  with `-H 0.0.0.0`.
 
 Files that `.gitignore` hides stay out of the tree and the search. Changes in
 the folders that it hides stay out of the list of changes. To hide more, such

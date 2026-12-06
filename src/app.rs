@@ -42,6 +42,10 @@ pub struct Args {
     #[arg(long)]
     pub no_open: bool,
 
+    /// Refuse every change to the files, and offer no editor
+    #[arg(long)]
+    pub read_only: bool,
+
     /// Folder or file to open
     #[arg(default_value = ".")]
     pub path: PathBuf,
@@ -88,6 +92,8 @@ pub struct AppState {
     pub config: Config,
     pub themes_dir: PathBuf,
     pub events: broadcast::Sender<Event>,
+    /// `--read-only`: the routes that write answer 403.
+    pub read_only: bool,
 }
 
 impl AppState {
@@ -149,6 +155,7 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         config,
         themes_dir: config_dir.join("themes"),
         events,
+        read_only: args.read_only,
     });
 
     print_urls(addr, &printed, &token);

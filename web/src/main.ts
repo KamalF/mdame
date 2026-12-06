@@ -70,7 +70,7 @@ function showStatus(state: State) {
     iconButton(
       "Keyboard shortcuts",
       "keyboard",
-      () => openHelp(state.version),
+      () => openHelp(state.version, readOnly),
       "Keyboard shortcuts (?)",
     ),
     theme.themeButton(state.themes),
@@ -163,6 +163,9 @@ content.id = "mdame-content";
 
 let fileCount = 0;
 
+/** `--read-only`: the page offers no editor. */
+let readOnly = false;
+
 function route(): { path: string | null; editing: boolean } {
   const edited = sidebar.pathFromUrl(location.pathname, "/edit/");
   if (edited !== null) return { path: edited, editing: true };
@@ -178,6 +181,9 @@ let routes = 0;
 /** Shows what the address names: the editor, in diff mode if
  * `withRevisions`, or the view. */
 function showRoute(withRevisions = false) {
+  if (readOnly && route().editing) {
+    history.replaceState(null, "", sidebar.viewUrl(route().path!) + location.hash);
+  }
   const { path, editing } = route();
   const id = ++routes;
   sidebar.setCurrent(path);
@@ -447,13 +453,13 @@ async function showWorkspace(state: State) {
     h: toggleRevisions,
     r: toggleRevisions,
     s: search,
-    "?": () => openHelp(state.version),
+    "?": () => openHelp(state.version, readOnly),
   });
   const mounted = sidebar.mount(nav, {
     root,
     current,
     onOpen: openFile,
-    onNewFile: newFile,
+    onNewFile: readOnly ? undefined : newFile,
     onSearch: search,
   });
   // Only the empty-workspace page needs the tree: a file shows at once.
@@ -507,6 +513,7 @@ function show(state: State) {
   // After a reconnection, the workspace is already on screen.
   if (state.workspace.root === shownRoot) return;
   shownRoot = state.workspace.root;
+  readOnly = state.read_only;
   showStatus(state);
   showWorkspace(state);
 }

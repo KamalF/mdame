@@ -4,6 +4,8 @@ export interface State {
   workspace: Workspace;
   /** The built-ins, then the user themes. */
   themes: string[];
+  /** `--read-only`: the routes that write answer 403. */
+  read_only: boolean;
 }
 
 export interface Workspace {

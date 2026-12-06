@@ -251,8 +251,9 @@ interface MountOptions {
   root: string;
   current: string | null;
   onOpen: (path: string) => void;
-  /** Gets the folder, "" for the workspace folder. */
-  onNewFile: (folder: string) => void;
+  /** Gets the folder, "" for the workspace folder. Without it, as in a
+   * read-only mdame, no row offers a new file. */
+  onNewFile?: (folder: string) => void;
   onSearch: () => void;
 }
 
@@ -280,7 +281,8 @@ export async function mount(
   const header = document.createElement("div");
   header.className = "mdame-sidebar-header";
   const searchButton = iconButton("Search in files", "search", onSearch, "Search in files (s)");
-  header.append(filterField, searchButton, newFileButton(""), sortButton);
+  const newFile = newFileButton("");
+  header.append(filterField, searchButton, ...(newFile ? [newFile] : []), sortButton);
   const list = document.createElement("ul");
   list.className = "mdame-tree";
   el.replaceChildren(header, list);
@@ -533,6 +535,7 @@ export async function mount(
   }
 
   function newFileButton(folder: string) {
+    if (!onNewFile) return undefined;
     const label = folder ? `New file in ${folder}` : "New file";
     return iconButton(label, "file-plus", () => onNewFile(folder));
   }

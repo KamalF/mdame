@@ -299,7 +299,7 @@ function showContent(path: string | null) {
   closedAt = null;
   fileStatus.replaceChildren();
   if (path) view.showFile(content, path, line).then((file) => file && showFileStatus(path, file));
-  else view.showNothing(content, fileCount === 0);
+  else view.showNothing(content, fileCount === 0, sidebar.refusal());
 }
 
 function refreshContent(path: string) {

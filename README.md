@@ -159,7 +159,7 @@ mdame leaves out a folder whose ignore file it cannot read safely: a file over
 in `/proc`. Past 1 MiB of ignore files in all, it also leaves out the folders
 that hold more. The terminal names each file or folder that it leaves out. If
 such a file is in the folder that mdame opens, or in a folder above it, the
-tree is empty.
+tree is empty, and the page names the file too.
 
 For the keyboard shortcuts, press `?` or click the keyboard button in the status bar.
 To change the keys of the page, such as `e` to edit, add a `[keys]` table to

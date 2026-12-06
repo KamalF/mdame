@@ -121,6 +121,8 @@ lists the options.
   since you last saw the file. The status bar lists the other markdown files
   that changed, and a click opens one.
 - `s` searches the contents of the files.
+- `q` copies the lines that you select as a markdown quote, with the path and
+  the line numbers, such as `docs/plan.md:3-4`, to paste into an agent.
 - It edits files in the browser, with CodeMirror. `n` creates a file. Paste
   or drop an image into a markdown file: mdame saves it beside the file, and
   links it at the cursor.

@@ -194,6 +194,10 @@
   color: var(--danger);
 }
 
+.mdame-flash {
+  color: var(--accent);
+}
+
 .mdame-disk-notice {
   display: flex;
   align-items: center;

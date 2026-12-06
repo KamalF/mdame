@@ -4,13 +4,14 @@ import "../styles/layout.css";
 import "../styles/components.css";
 import { api, errorFrom, exists, isHeld, request, setHold, type State } from "./api.ts";
 import { ChangeList, changesItem } from "./changelist.ts";
-import { copyButton } from "./copy.ts";
+import { copyButton, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
 import type { EditorState } from "./editor.ts";
 import { applyFont } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { bindKeys, isPlainClick } from "./keys.ts";
 import * as live from "./live.ts";
+import { selectionQuote } from "./quote.ts";
 import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
 import * as sidebar from "./sidebar.ts";
@@ -402,6 +403,42 @@ function search() {
   openSearch((path, line) => openFile(path, `#L${line}`));
 }
 
+/** Shows `text` in the status bar for a moment. */
+function flash(text: string) {
+  fileStatus.querySelector(".mdame-flash")?.remove();
+  const note = document.createElement("span");
+  note.className = "mdame-flash";
+  note.setAttribute("role", "status");
+  note.textContent = text;
+  fileStatus.append(note);
+  setTimeout(() => note.remove(), 2500);
+}
+
+/** `q`: copies the lines that the selection covers as a markdown quote,
+ * with their path and numbers, to paste into an agent. */
+async function copyQuote() {
+  const path = view.shownPath();
+  const source = view.shownFile()?.source;
+  const article = content.querySelector<HTMLElement>(":scope > article");
+  if (route().editing || !path || view.shownFile()?.family !== "markdown" || !source || !article) {
+    return;
+  }
+  const quote = selectionQuote(article, path, source);
+  if (quote === null) {
+    flash("Select text of the file, then press q");
+    return;
+  }
+  try {
+    await writeClipboard(quote);
+    const lines = quote.slice(0, quote.indexOf("\n")).slice(path.length + 1);
+    flash(`Copied lines ${lines.replace("-", "–")} as a quote`);
+  } catch {
+    flash(
+      isSecureContext ? "Copy failed" : "Copy failed: the clipboard works only through localhost",
+    );
+  }
+}
+
 /** Asks for the path of a new file, creates it and opens it in the editor. */
 async function newFile(folder: string) {
   if (!(await mayLeaveEditor())) return;
@@ -455,6 +492,7 @@ async function showWorkspace(state: State) {
     n: () => {
       if (!readOnly) newFile(sidebar.focusedFolder() ?? sidebar.folderOf(route().path ?? ""));
     },
+    q: copyQuote,
     s: search,
     "?": () => openHelp(state.version, readOnly),
   });

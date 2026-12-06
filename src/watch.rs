@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use notify_debouncer_full::notify::{
-    self, RecommendedWatcher, RecursiveMode, WatcherKind,
+    self, PathOp, RecommendedWatcher, RecursiveMode, WatchPathConfig, WatcherKind,
     event::{CreateKind, DataChange, EventKind, EventKindMask, ModifyKind, RemoveKind, RenameMode},
 };
 use notify_debouncer_full::{DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
@@ -340,7 +340,11 @@ fn watch_folders(
     };
     let mut watched = false;
     for folder in added {
-        match debouncer.watch(&folder, RecursiveMode::NonRecursive) {
+        let watch = PathOp::Watch(folder.clone(), folder_watch());
+        match debouncer
+            .update_paths([watch])
+            .map_err(|error| error.source)
+        {
             Ok(()) => watched = true,
             // Watched if it comes back.
             Err(error) if vanished(&error) => {
@@ -357,6 +361,15 @@ fn watch_folders(
         }
     }
     watched
+}
+
+/// A link that replaced a folder since the walk is watched as a link, not
+/// followed: a link to a hung mount would block the watcher, and one out of
+/// the workspace would send outside names. Only inotify reads the setting:
+/// FSEvents watches the whole root, and reports a change under the path
+/// where it happens.
+fn folder_watch() -> WatchPathConfig {
+    WatchPathConfig::new(RecursiveMode::NonRecursive).with_dereference_symlinks(false)
 }
 
 /// Not `is_dir()`, which follows a link: a link to a hung mount would block
@@ -638,6 +651,37 @@ mod tests {
         ));
         fs::set_permissions(&denied, Permissions::from_mode(0o755)).unwrap();
         assert_eq!(new, HashSet::from([denied, root.join("c")]));
+    }
+
+    /// The walk found `a` as a folder, then a link replaced it before its
+    /// watch: a link to a hung mount would block the watcher.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_folder_replaced_by_a_link_is_not_watched_through_it() {
+        use std::fs;
+
+        let tmp = crate::workspace::tempdir();
+        let (root, target) = (tmp.path().join("ws"), tmp.path().join("target"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, root.join("a")).unwrap();
+        let mut new = HashSet::from([root.clone(), root.join("a")]);
+        let (mut debouncer, received) = debouncer();
+        watch_folders(&mut debouncer, &HashSet::new(), &mut new, false);
+
+        fs::write(target.join("through-link.md"), "").unwrap();
+        // Written after: its event comes in the same batch or a later one.
+        fs::write(root.join("control.md"), "").unwrap();
+        let mut paths = Vec::new();
+        while !paths.contains(&root.join("control.md")) {
+            let batch = received.recv_timeout(Duration::from_secs(5));
+            let batch = batch.expect("the event of control.md").unwrap();
+            paths.extend(batch.into_iter().flat_map(|event| event.event.paths));
+        }
+        let through = paths
+            .iter()
+            .filter(|path| path.ends_with("through-link.md"));
+        assert_eq!(through.count(), 0, "{paths:?}");
     }
 
     #[test]

@@ -1,19 +1,23 @@
 mod common;
 
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::http::{StatusCode, header};
+use clap::Parser;
 use common::{HOST, send_to};
-use mdame::app::{Access, AppState, OPENED_CODE_LIFE};
+use mdame::app::{Access, AppState, Args, OPENED_CODE_LIFE};
 use mdame::handoff::{self, LINE_LIMIT, Reply};
 use mdame::server::router;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
 
 /// A mdame on 127.0.0.1:4891 with the token "secret", whose workspace is
-/// `<dir>/ws`, listening in `<dir>/instances`.
+/// `<dir>/ws`, and whose state folder is `<dir>`. Gives the folder of the
+/// sockets, `<dir>/instances`.
 fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
     let dir = common::tempdir();
     let state = Arc::new(AppState {
@@ -23,10 +27,15 @@ fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
         }),
         ..common::workspace(dir.path(), files)
     });
+    let socket = handoff::listen(dir.path(), state.clone()).unwrap();
     let instances = dir.path().join("instances");
-    let socket = handoff::listen(&instances, state.clone()).unwrap();
     assert_eq!(socket, instances.join("4891.sock"));
     (dir, state, instances)
+}
+
+/// The URL that a command finds for `path`, with the state folder `dir`.
+async fn find(dir: &TempDir, path: &Path) -> Option<String> {
+    handoff::find(dir.path(), path).await.unwrap()
 }
 
 fn ws(dir: &TempDir, path: &str) -> PathBuf {
@@ -40,10 +49,8 @@ async fn ask(instances: &Path, path: &Path) -> Reply {
 
 #[tokio::test]
 async fn a_file_in_the_root_gets_a_url_whose_code_opens_it() {
-    let (dir, state, instances) = running(&[("docs/plan.md", b"# Plan\n")]);
-    let url = handoff::find(&instances, &ws(&dir, "docs/plan.md"))
-        .await
-        .unwrap();
+    let (dir, state, _instances) = running(&[("docs/plan.md", b"# Plan\n")]);
+    let url = find(&dir, &ws(&dir, "docs/plan.md")).await.unwrap();
 
     let uri = url.strip_prefix("http://127.0.0.1:4891").unwrap();
     let (page, code) = uri.split_once("?c=").unwrap();
@@ -81,16 +88,14 @@ async fn a_subfolder_and_a_path_outside_are_refused() {
     for path in [ws(&dir, "docs"), outside] {
         let reply = ask(&instances, &path).await;
         assert!(matches!(reply, Reply::Refused(_)), "{path:?}: {reply:?}");
-        assert_eq!(handoff::find(&instances, &path).await, None, "{path:?}");
+        assert_eq!(find(&dir, &path).await, None, "{path:?}");
     }
 }
 
 #[tokio::test]
 async fn the_url_encodes_a_space_and_a_hash() {
-    let (dir, _state, instances) = running(&[("a b#1.md", b"")]);
-    let url = handoff::find(&instances, &ws(&dir, "a b#1.md"))
-        .await
-        .unwrap();
+    let (dir, _state, _instances) = running(&[("a b#1.md", b"")]);
+    let url = find(&dir, &ws(&dir, "a b#1.md")).await.unwrap();
     assert!(url.contains("/view/a%20b%231.md?c="), "{url}");
 }
 
@@ -101,7 +106,7 @@ async fn the_client_removes_a_stale_socket() {
     let stale = instances.join("4000.sock");
     drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
 
-    let found = handoff::find(&instances, &ws(&dir, "a.md")).await;
+    let found = find(&dir, &ws(&dir, "a.md")).await;
     assert!(found.is_some());
     assert!(!stale.exists());
 }
@@ -133,7 +138,116 @@ async fn a_line_over_the_limit_is_refused() {
 async fn a_socket_path_too_long_turns_the_handoff_off() {
     let dir = common::tempdir();
     let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
-    let instances = dir.path().join("a".repeat(110));
-    assert_eq!(handoff::listen(&instances, state), None);
-    assert_eq!(handoff::find(&instances, &ws(&dir, "a.md")).await, None);
+    let state_dir = dir.path().join("a".repeat(100));
+    assert_eq!(handoff::listen(&state_dir, state), None);
+    let found = handoff::find(&state_dir, &ws(&dir, "a.md")).await;
+    assert_eq!(found, Ok(None));
+}
+
+fn chmod(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Another account that can write in the state folder, or in `instances`,
+/// could put a socket of its own there: each command would send it a path,
+/// and open the URL that it answers.
+#[tokio::test]
+async fn a_folder_that_others_can_write_turns_the_handoff_off() {
+    for (in_instances, mode) in [
+        (false, 0o770),
+        (false, 0o707),
+        (false, 0o777),
+        (true, 0o777),
+    ] {
+        let (dir, state, instances) = running(&[("a.md", b"")]);
+        let folder = if in_instances { &instances } else { dir.path() };
+        chmod(folder, mode);
+
+        let reason = handoff::find(dir.path(), &ws(&dir, "a.md"))
+            .await
+            .unwrap_err();
+        let fix = format!("chmod 700 {}", folder.display());
+        assert!(reason.contains(&fix), "{mode:o}: {reason}");
+        assert_eq!(handoff::listen(dir.path(), state), None, "{mode:o}");
+    }
+}
+
+#[tokio::test]
+async fn a_link_in_place_of_a_folder_turns_the_handoff_off() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let link = dir.path().join("link");
+    symlink(dir.path(), &link).unwrap();
+    let reason = handoff::find(&link, &ws(&dir, "a.md")).await.unwrap_err();
+    assert!(reason.contains("is a link"), "{reason}");
+    assert_eq!(handoff::listen(&link, state.clone()), None);
+
+    let moved = dir.path().join("moved");
+    fs::rename(&instances, &moved).unwrap();
+    symlink(&moved, &instances).unwrap();
+    let reason = handoff::find(dir.path(), &ws(&dir, "a.md"))
+        .await
+        .unwrap_err();
+    assert!(reason.contains("is a link"), "{reason}");
+    assert_eq!(handoff::listen(dir.path(), state), None);
+}
+
+/// Without `--reuse`, the command starts a new mdame, which listens on no
+/// socket either.
+#[tokio::test]
+async fn reuse_fails_with_the_reason() {
+    let (dir, _state, _instances) = running(&[("a.md", b"")]);
+    chmod(dir.path(), 0o777);
+    let path = ws(&dir, "a.md");
+    let path = path.to_str().unwrap();
+
+    let reuse = Args::try_parse_from(["mdame", "--no-open", "--reuse", path]).unwrap();
+    let error = handoff::hand_off(&reuse, dir.path()).await.unwrap_err();
+    assert!(error.contains("chmod 700"), "{error}");
+    let new = Args::try_parse_from(["mdame", "--no-open", path]).unwrap();
+    assert_eq!(handoff::hand_off(&new, dir.path()).await, Ok(false));
+}
+
+/// A socket that answers `url` to one request.
+fn answer_once(socket: &Path, url: &str) {
+    let _ = fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).unwrap();
+    let reply = serde_json::to_vec(&Reply::Url(url.into())).unwrap();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        stream
+            .write_all(&[&reply[..], b"\n"].concat())
+            .await
+            .unwrap();
+    });
+}
+
+/// A URL to another port of loopback would get the cookie of the token:
+/// browsers send a cookie to each port of its host.
+#[tokio::test]
+async fn only_a_url_on_the_port_of_the_socket_opens() {
+    let dir = common::tempdir();
+    fs::create_dir(dir.path().join("instances")).unwrap();
+    chmod(&dir.path().join("instances"), 0o700);
+    let socket = dir.path().join("instances/4000.sock");
+    let cases = [
+        ("http://127.0.0.1:4000/?c=x", true),
+        ("http://[::1]:4000/view/a.md?c=x", true),
+        ("http://localhost:4000/?c=x", true),
+        ("http://127.0.0.1:9999/steal", false),
+        ("http://127.0.0.1:40000/", false),
+        ("http://127.0.0.1:4000", false),
+        ("http://127.0.0.1:4000@example.com/", false),
+        ("http://example.com:4000/", false),
+        ("https://127.0.0.1:4000/", false),
+    ];
+    for (url, opens) in cases {
+        answer_once(&socket, url);
+        let found = handoff::find(dir.path(), dir.path()).await.unwrap();
+        assert_eq!(found.as_deref(), opens.then_some(url), "{url}");
+    }
 }

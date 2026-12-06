@@ -180,9 +180,10 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // Beyond loopback, as for the token, a run leaves nothing in the state
-    // folder: a share on the network takes no handoff.
-    if host.is_loopback() {
-        handoff::listen(&handoff::instances_dir(&state_dir), state.clone());
+    // folder: a share on the network takes no handoff. A command opens a URL
+    // of 127.0.0.1 or ::1 only.
+    if host == Ipv4Addr::LOCALHOST || host == Ipv6Addr::LOCALHOST {
+        handoff::listen(&state_dir, state.clone());
     }
     print_urls(addr, &printed, &token);
     if args.no_open {

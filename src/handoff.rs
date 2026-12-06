@@ -4,7 +4,8 @@
 //! Each mdame on loopback listens on a Unix socket in the private state
 //! folder, not on its TCP port: a request there would have to carry the
 //! token, and a port that another program holds now would get it. Only the
-//! same user can reach the folder, and only a mdame makes a socket there.
+//! same user can reach the folder, and only a mdame makes a socket there:
+//! both sides check that no other account can write in it.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -48,7 +49,7 @@ pub enum Reply {
 }
 
 /// The folder of the sockets, one per running mdame.
-pub fn instances_dir(state_dir: &Path) -> PathBuf {
+fn instances_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("instances")
 }
 
@@ -69,9 +70,17 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .path
         .canonicalize()
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
-    if let Some(url) = find(&instances_dir(state_dir), &path).await {
-        show(&url, &path, args.no_open);
-        return Ok(true);
+    match find(state_dir, &path).await {
+        Ok(Some(url)) => {
+            show(&url, &path, args.no_open);
+            return Ok(true);
+        }
+        Ok(None) => {}
+        Err(reason) if args.reuse => return Err(format!("no handoff: {reason}")),
+        Err(reason) => {
+            tracing::warn!("this command starts a new mdame: {reason}");
+            return Ok(false);
+        }
     }
     if !args.reuse {
         return Ok(false);
@@ -111,16 +120,19 @@ fn origin(url: &str) -> &str {
 
 /// Asks each running mdame for a URL that opens `path`: the first that
 /// serves it answers.
-pub async fn find(dir: &Path, path: &Path) -> Option<String> {
+pub async fn find(state_dir: &Path, path: &Path) -> Result<Option<String>, String> {
     let Some(path) = path.to_str() else {
         tracing::debug!("no handoff: the path is not UTF-8");
-        return None;
+        return Ok(None);
     };
-    for socket in sockets(dir) {
+    if !private_folders(state_dir)? {
+        return Ok(None);
+    }
+    for (port, socket) in sockets(&instances_dir(state_dir)) {
         let shown = socket.display();
         match ask(&socket, path).await {
-            Ok(Reply::Url(url)) if url.starts_with("http://") => return Some(url),
-            Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of mdame: {url}"),
+            Ok(Reply::Url(url)) if is_url_of(port, &url) => return Ok(Some(url)),
+            Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of that mdame: {url}"),
             Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
             // No mdame listens there any more: it stopped without removing
             // the file, after a crash or a Ctrl+C.
@@ -136,11 +148,37 @@ pub async fn find(dir: &Path, path: &Path) -> Option<String> {
             Err(error) => tracing::debug!("{shown}: {}", io_message(&error)),
         }
     }
-    None
+    Ok(None)
 }
 
-/// The sockets of `dir`, by port.
-fn sockets(dir: &Path) -> Vec<PathBuf> {
+/// Whether `url` is a page of the mdame on `port`. A page on another port
+/// of loopback would get the token's cookie: a browser sends a cookie to
+/// each port of its host.
+fn is_url_of(port: u16, url: &str) -> bool {
+    ["127.0.0.1", "[::1]", "localhost"]
+        .iter()
+        .any(|host| url.starts_with(&format!("http://{host}:{port}/")))
+}
+
+/// Checks the state folder and `instances` in it, as
+/// `config::shared_folder` does. Otherwise another account could put a
+/// socket of its own there, and each command would send it a path, then
+/// open the URL that it answers. A folder that is missing gives
+/// `Ok(false)`.
+fn private_folders(state_dir: &Path) -> Result<bool, String> {
+    for dir in [state_dir, &instances_dir(state_dir)] {
+        match config::shared_folder(dir) {
+            Ok(None) => {}
+            Ok(Some(reason)) => return Err(reason),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("{}: {}", dir.display(), io_message(&error))),
+        }
+    }
+    Ok(true)
+}
+
+/// The sockets of `dir`, with their ports, by port.
+fn sockets(dir: &Path) -> Vec<(u16, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -153,7 +191,7 @@ fn sockets(dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     sockets.sort();
-    sockets.into_iter().map(|(_, path)| path).collect()
+    sockets
 }
 
 fn fits(socket: &Path) -> bool {
@@ -180,33 +218,39 @@ pub async fn ask(socket: &Path, path: &str) -> io::Result<Reply> {
     .await?
 }
 
-/// Listens on `<dir>/<port>.sock`, for the commands that hand a path to
-/// this mdame. Gives the path of the socket.
-pub fn listen(dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
-    let socket = dir.join(format!("{}.sock", app.addr.port()));
+/// Listens on `<state folder>/instances/<port>.sock`, for the commands
+/// that hand a path to this mdame. Gives the path of the socket.
+pub fn listen(state_dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
+    let socket = instances_dir(state_dir).join(format!("{}.sock", app.addr.port()));
     if !fits(&socket) {
         return None;
     }
-    let listener = bind(dir, &socket)
-        .inspect_err(|error| {
-            let (socket, error) = (socket.display(), io_message(error));
-            tracing::warn!("other mdame commands cannot open their files here: {socket}: {error}");
+    let listener = bind(state_dir, &socket)
+        .inspect_err(|reason| {
+            tracing::warn!("other mdame commands cannot open their files here: {reason}");
         })
         .ok()?;
     tokio::spawn(accept(listener, app));
     Some(socket)
 }
 
-fn bind(dir: &Path, socket: &Path) -> io::Result<UnixListener> {
-    config::private_folder(dir)?;
+fn bind(state_dir: &Path, socket: &Path) -> Result<UnixListener, String> {
+    let failed =
+        |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
+    // A folder that another account can write in keeps its rights. The
+    // second check covers the folders that the first found missing.
+    private_folders(state_dir)?;
+    let dir = instances_dir(state_dir);
+    config::private_folder(&dir).map_err(|error| failed(&dir, error))?;
+    private_folders(state_dir)?;
     // The bind of the TCP port proves that no other mdame holds that port:
     // a file of the same name is stale.
     if let Err(error) = fs::remove_file(socket)
         && error.kind() != ErrorKind::NotFound
     {
-        return Err(error);
+        return Err(failed(socket, error));
     }
-    UnixListener::bind(socket)
+    UnixListener::bind(socket).map_err(|error| failed(socket, error))
 }
 
 async fn accept(listener: UnixListener, app: Arc<AppState>) {

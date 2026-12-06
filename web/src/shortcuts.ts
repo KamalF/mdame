@@ -8,14 +8,22 @@ const REPOSITORY = "https://github.com/KamalF/mdame";
 interface Shortcut {
   keys: string[];
   action: string;
+  /** Needs the editor, which a read-only mdame does not offer. */
+  edits?: true;
 }
 
-export const HELP: { group: string; shortcuts: Shortcut[] }[] = [
+interface Group {
+  group: string;
+  shortcuts: Shortcut[];
+  edits?: true;
+}
+
+export const HELP: Group[] = [
   {
     group: "Outside the editor",
     shortcuts: [
-      { keys: ["e"], action: "Edit the file" },
-      { keys: ["h", "r"], action: "Compare with a revision" },
+      { keys: ["e"], action: "Edit the file", edits: true },
+      { keys: ["h", "r"], action: "Compare with a revision", edits: true },
       { keys: ["s"], action: "Search the contents of the files" },
       { keys: ["/"], action: "Filter the files by name" },
       { keys: ["b"], action: "Hide or show the sidebar" },
@@ -25,6 +33,7 @@ export const HELP: { group: string; shortcuts: Shortcut[] }[] = [
   },
   {
     group: "Editor",
+    edits: true,
     shortcuts: [
       { keys: ["Escape"], action: "Close a panel, or the editor" },
       { keys: ["Mod-s"], action: "Save" },
@@ -68,11 +77,20 @@ export function keyLabel(key: string, mac: boolean): string {
   return [...modifiers.map((modifier) => symbols[modifier]), shown].join(mac ? "" : "+");
 }
 
+/** The help without the keys of the editor when mdame is read-only. */
+export function helpFor(readOnly: boolean): Group[] {
+  if (!readOnly) return HELP;
+  return HELP.filter(({ edits }) => !edits).map((group) => ({
+    ...group,
+    shortcuts: group.shortcuts.filter(({ edits }) => !edits),
+  }));
+}
+
 /** Opens the shortcut help, with `version` in its footer. */
-export function openHelp(version: string) {
+export function openHelp(version: string, readOnly: boolean) {
   const mac = /Mac/.test(navigator.platform);
   const body: Node[] = [];
-  for (const { group, shortcuts } of HELP) {
+  for (const { group, shortcuts } of helpFor(readOnly)) {
     const title = document.createElement("h3");
     title.textContent = group;
     const list = document.createElement("dl");
@@ -88,9 +106,10 @@ export function openHelp(version: string) {
   const note = document.createElement("p");
   note.className = "mdame-dialog-note";
   const [find, undo] = [keyLabel("Mod-f", mac), keyLabel("Mod-z", mac)];
-  note.textContent =
-    "The editor also keeps the keys of CodeMirror, such as " +
-    `${find} to find and ${undo} to undo.`;
+  note.textContent = readOnly
+    ? "mdame is read-only: it offers no editor."
+    : "The editor also keeps the keys of CodeMirror, such as " +
+      `${find} to find and ${undo} to undo.`;
   const footer = document.createElement("p");
   footer.className = "mdame-dialog-note";
   footer.append(

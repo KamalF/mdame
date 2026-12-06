@@ -16,7 +16,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, Request, State,
         rejection::{BytesRejection, JsonRejection, QueryRejection},
     },
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -33,6 +33,7 @@ struct StateResponse {
     version: &'static str,
     workspace: WorkspaceResponse,
     themes: Vec<String>,
+    read_only: bool,
 }
 
 #[derive(Serialize)]
@@ -53,6 +54,7 @@ async fn state(State(app): State<Arc<AppState>>) -> Result<Json<StateResponse>, 
             start: app.workspace.start.clone(),
         },
         themes,
+        read_only: app.read_only,
     }))
 }
 
@@ -305,6 +307,25 @@ fn same_secret(a: &str, b: &str) -> bool {
             == 0
 }
 
+/// `--read-only`. After the guard: a request without the token learns
+/// nothing.
+async fn refuse_writes(
+    State(app): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let reads = req.method() == Method::GET
+        || req.method() == Method::HEAD
+        // The preview writes nothing.
+        || req.uri().path() == "/api/render";
+    if app.read_only && !reads {
+        return Err(ApiError::Forbidden(
+            "mdame is read-only: restart it without --read-only to change files",
+        ));
+    }
+    Ok(next.run(req).await)
+}
+
 const PAGE_CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; frame-ancestors 'none'";
 
 /// The routes that answer with the files and the state of the workspace.
@@ -434,10 +455,12 @@ async fn file(
 ) -> Result<Json<View>, ApiError> {
     let Query(query) = query?;
     let path = query.path.clone();
+    let read_only = app.read_only;
     let view =
         tokio::task::spawn_blocking(move || document::view(&app.workspace.dir, &path)).await?;
-    view.map(Json)
-        .map_err(|error| file_error(&query.path, error))
+    let mut view = view.map_err(|error| file_error(&query.path, error))?;
+    view.editable &= !read_only;
+    Ok(Json(view))
 }
 
 async fn source(
@@ -757,6 +780,10 @@ pub fn router(app_state: Arc<AppState>) -> Router {
             post(render).layer(DefaultBodyLimit::max(4 * EDIT_LIMIT as usize)),
         )
         .route("/ws", get(ws::handler))
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            refuse_writes,
+        ))
         .layer(middleware::from_fn_with_state(app_state.clone(), guard))
         .layer(middleware::from_fn(security_headers))
         .with_state(app_state)

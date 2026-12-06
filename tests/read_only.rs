@@ -1,0 +1,100 @@
+//! `--read-only`: the routes that write answer 403 and change nothing.
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+
+use axum::http::{Method, StatusCode};
+use common::{HOST, JSON, etag, get_json, send_body, status_and_json};
+use mdame::app::AppState;
+use serde_json::json;
+
+fn read_only(dir: &Path) -> AppState {
+    let files: &[(&str, &[u8])] = &[("a.md", b"# A\n"), (".mdame/history/a.md/1.md", b"# 0\n")];
+    AppState {
+        read_only: true,
+        ..common::workspace(dir, files)
+    }
+}
+
+#[tokio::test]
+async fn the_state_says_whether_mdame_is_read_only() {
+    let dir = common::tempdir();
+    let (_, body) = get_json(read_only(dir.path()), "/api/state").await;
+    assert_eq!(body["read_only"], true);
+
+    let (_, body) = get_json(common::local(), "/api/state").await;
+    assert_eq!(body["read_only"], false);
+}
+
+#[tokio::test]
+async fn each_route_that_writes_refuses_and_writes_nothing() {
+    let dir = common::tempdir();
+    let save = json!({ "content": "# B\n" }).to_string();
+    let if_match = etag(b"# A\n");
+    let cases = [
+        (Method::PUT, "/api/file?path=a.md", JSON, save),
+        (
+            Method::POST,
+            "/api/file",
+            JSON,
+            json!({ "path": "b.md" }).to_string(),
+        ),
+        (
+            Method::POST,
+            "/api/image?path=c.png",
+            ("content-type", "image/png"),
+            "png".to_owned(),
+        ),
+        (
+            Method::POST,
+            "/api/history/restore",
+            JSON,
+            json!({ "path": "a.md", "id": "1.md" }).to_string(),
+        ),
+    ];
+    for (method, uri, content_type, body) in cases {
+        let headers = [HOST, content_type, ("if-match", &if_match)];
+        let response = send_body(read_only(dir.path()), method, uri, &headers, &body).await;
+        let (status, error) = status_and_json(response).await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(
+            error["error"]["message"],
+            "mdame is read-only: restart it without --read-only to change files",
+            "{uri}"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("ws/a.md")).unwrap(),
+            b"# A\n",
+            "{uri}"
+        );
+        assert!(!dir.path().join("ws/b.md").exists(), "{uri}");
+        assert!(!dir.path().join("ws/c.png").exists(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_routes_that_read_still_answer() {
+    let dir = common::tempdir();
+    let preview = json!({ "path": "a.md", "content": "# B\n" }).to_string();
+    let cases = [
+        (Method::GET, "/api/file?path=a.md", ""),
+        (Method::GET, "/api/source?path=a.md", ""),
+        (Method::GET, "/api/history?path=a.md", ""),
+        (Method::GET, "/raw/a.md", ""),
+        (Method::POST, "/api/render", preview.as_str()),
+    ];
+    for (method, uri, body) in cases {
+        let response = send_body(read_only(dir.path()), method, uri, &[HOST, JSON], body).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn no_file_is_editable() {
+    let dir = common::tempdir();
+    let (_, file) = get_json(read_only(dir.path()), "/api/file?path=a.md").await;
+    assert_eq!(file["editable"], false);
+}

@@ -1377,6 +1377,10 @@ The items, in the order of the work:
 15. A simplify pass, then the review loop, then the checks in headless Chromium.
 16. Release 0.3.0: Kamal pushes, merges and publishes, with a runbook.
 
+Results, by item:
+
+- 1, read-only mode: `--read-only` refuses each request that writes with 403, after the guard and before the body is read. `POST /api/render` still answers, since it writes nothing. `/api/file` gives `editable: false`, so the existing checks of the page hide the editor. The page also hides the new-file buttons, shows the view for an `/edit/` address, and lists no key of the editor in the shortcut help. `tests/read_only.rs` covers the four routes that write, the routes that read, and the state.
+
 ## Next
 
 1. Milestone 15: handoff and keys, for 0.3.0.

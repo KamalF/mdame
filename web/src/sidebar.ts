@@ -771,7 +771,7 @@ export function setupLayout({ frame, nav, handle, backdrop, button }: LayoutElem
   }
 
   function showButton() {
-    const label = `${isOpen() ? "Hide" : "Show"} sidebar (b)`;
+    const label = hint(`${isOpen() ? "Hide" : "Show"} sidebar`, "sidebar");
     button.setAttribute("aria-label", label);
     button.title = label;
     button.setAttribute("aria-expanded", String(isOpen()));

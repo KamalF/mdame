@@ -83,6 +83,11 @@ impl OpenCode {
             used: false,
         }
     }
+
+    /// Within its life: unused, it still lets its holder in.
+    pub fn is_live(&self) -> bool {
+        self.made.elapsed() < self.life
+    }
 }
 
 /// The token and its codes, under one lock: a theft replaces the token
@@ -183,9 +188,7 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.no_open {
         // The printed URL is enough.
     } else if can_show_browser() {
-        if let Err(error) = open::that_detached(code_url(addr, &opened)) {
-            tracing::warn!("could not open the browser: {error}");
-        }
+        open_browser(&code_url(addr, "", &opened));
     } else {
         tracing::info!("no display: open the URL above in a browser");
     }
@@ -212,6 +215,13 @@ pub(crate) fn can_show_browser() -> bool {
     has_display(linux, |name| std::env::var_os(name).is_some())
 }
 
+/// Whether the browser opened `url`.
+pub(crate) fn open_browser(url: &str) -> bool {
+    open::that_detached(url)
+        .inspect_err(|error| tracing::warn!("could not open the browser: {error}"))
+        .is_ok()
+}
+
 /// Without a display, as over SSH, no browser comes: the opened code would
 /// only wait on a command line that other accounts can read. Only Linux
 /// tells it by these variables.
@@ -219,14 +229,14 @@ fn has_display(linux: bool, is_set: impl Fn(&str) -> bool) -> bool {
     !linux || is_set("DISPLAY") || is_set("WAYLAND_DISPLAY")
 }
 
-/// The URL with an open code, for the browser on this machine.
-fn code_url(addr: SocketAddr, code: &str) -> String {
-    format!("http://{}/?c={code}", browser_addr(addr))
+/// The URL of `page` with an open code, for the browser on this machine.
+pub(crate) fn code_url(addr: SocketAddr, page: &str, code: &str) -> String {
+    format!("http://{}/{page}?c={code}", browser_addr(addr))
 }
 
 /// 0.0.0.0 and :: are not addresses to connect to, and some browsers refuse
 /// them, so the browser on this machine goes through loopback instead.
-pub(crate) fn browser_addr(addr: SocketAddr) -> SocketAddr {
+fn browser_addr(addr: SocketAddr) -> SocketAddr {
     let loopback: IpAddr = match addr.ip() {
         ip if !ip.is_unspecified() => return addr,
         IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
@@ -250,7 +260,7 @@ pub(crate) fn print_urls(addr: SocketAddr, code: &str, token: &str) {
 /// line. Otherwise other devices need the token itself.
 fn printed_url(addr: SocketAddr, code: &str, token: &str) -> String {
     if addr.ip().is_loopback() || addr.ip().is_unspecified() {
-        code_url(addr, code)
+        code_url(addr, "", code)
     } else {
         format!("http://{addr}/?t={token}")
     }
@@ -428,7 +438,7 @@ mod tests {
         ];
         for (bound, expected) in cases {
             let bound: SocketAddr = bound.parse().unwrap();
-            assert_eq!(code_url(bound, "x"), expected, "{bound}");
+            assert_eq!(code_url(bound, "", "x"), expected, "{bound}");
         }
     }
 

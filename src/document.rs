@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::error::io_message;
 use crate::history::{self, Revision};
 use crate::render::{self, Family};
-use crate::workspace::{fd_path, is_git_or_mdame, is_hidden, open_regular};
+use crate::workspace::{fd_path, in_git_or_mdame, is_hidden, open_regular};
 
 /// Bigger files are not rendered: the page would freeze. The editor can
 /// still open them. Its preview checks the limit too, so that it sends no
@@ -433,10 +433,7 @@ fn outside() -> io::Error {
 /// `path` is the whole path, the root's included: in a root such as
 /// `~/.claude`, the rules of hidden folders apply to every file.
 fn editable_name(path: &Path) -> io::Result<()> {
-    if path
-        .components()
-        .any(|part| is_git_or_mdame(part.as_os_str()))
-    {
+    if in_git_or_mdame(path) {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
             "mdame does not edit files in .git or .mdame",

@@ -6,10 +6,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use mdame::app::AppState;
-use mdame::serve::{HEADER_TIMEOUT, serve};
-use mdame::server::router;
+use mdame::serve::HEADER_TIMEOUT;
 use mdame::watch::Event;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -22,10 +21,7 @@ async fn served(state: AppState) -> (Arc<AppState>, String) {
 }
 
 async fn served_with(state: AppState, header_timeout: Duration) -> (Arc<AppState>, String) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let state = Arc::new(AppState { addr, ..state });
-    tokio::spawn(serve(listener, router(state.clone()), header_timeout));
+    let (state, addr) = common::served(state, header_timeout).await;
     (state, format!("ws://{addr}/ws"))
 }
 

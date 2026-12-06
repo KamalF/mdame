@@ -1,26 +1,14 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mdame::app::AppState;
-use mdame::serve::serve;
-use mdame::server::router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 /// Short, so that the tests take well under a second.
 const HEADER_TIMEOUT: Duration = Duration::from_millis(300);
-
-async fn served(state: AppState) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let state = Arc::new(AppState { addr, ..state });
-    tokio::spawn(serve(listener, router(state), HEADER_TIMEOUT));
-    addr
-}
 
 /// Sends `request`, then reads until the server closes the connection.
 /// Returns what it read, and the time from the connection to the close.
@@ -39,7 +27,7 @@ async fn read_until_closed(addr: SocketAddr, request: &str) -> (String, Duration
 /// for ever.
 #[tokio::test]
 async fn a_request_with_no_end_of_headers_is_closed() {
-    let addr = served(common::local()).await;
+    let (_, addr) = common::served(common::local(), HEADER_TIMEOUT).await;
     let partial = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n");
 
     let (read, elapsed) = read_until_closed(addr, &partial).await;
@@ -49,7 +37,7 @@ async fn a_request_with_no_end_of_headers_is_closed() {
 
 #[tokio::test]
 async fn an_idle_connection_is_closed_after_its_answer() {
-    let addr = served(common::local()).await;
+    let (_, addr) = common::served(common::local(), HEADER_TIMEOUT).await;
     let request = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n");
 
     let (read, elapsed) = read_until_closed(addr, &request).await;

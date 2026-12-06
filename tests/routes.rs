@@ -122,10 +122,7 @@ async fn path_routes_stay_in_the_workspace() {
 fn path_routes_refuse_a_fifo_at_once() {
     let dir = common::tempdir();
     workspace(dir.path());
-    let made = std::process::Command::new("mkfifo")
-        .arg(dir.path().join("ws/fifo.md"))
-        .status();
-    assert!(made.unwrap().success());
+    common::mkfifo(&dir.path().join("ws/fifo.md"));
     let save = json!({ "content": "# B\n" }).to_string();
     for (method, route) in PATH_ROUTES {
         let uri = route.replace("{}", "fifo.md");

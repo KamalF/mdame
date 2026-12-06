@@ -5,7 +5,6 @@ mod common;
 
 use std::fs;
 use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -17,11 +16,6 @@ use mdame::workspace::Workspace;
 const TEXT: &str = "# A\n";
 
 const ROUNDS: usize = 2000;
-
-fn mkfifo(path: &Path) {
-    let made = std::process::Command::new("mkfifo").arg(path).status();
-    assert!(made.unwrap().success());
-}
 
 /// Runs `open` `ROUNDS` times on a workspace that holds `a.md`, while
 /// another thread swaps the file at `path` for a FIFO and back, as fast as
@@ -36,7 +30,7 @@ fn race(path: &str, open: impl Fn(&Workspace) + Send + 'static) {
     // Hard links of these two, renamed over the path: it always exists.
     let (file, fifo) = (dir.path().join("file"), dir.path().join("fifo"));
     fs::write(&file, TEXT).unwrap();
-    mkfifo(&fifo);
+    common::mkfifo(&fifo);
     let workspace = Workspace::open(&root).unwrap();
 
     let stop = Arc::new(AtomicBool::new(false));

@@ -69,6 +69,12 @@ pub fn is_git_or_mdame(name: &OsStr) -> bool {
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(OWN_DIR)
 }
 
+/// Whether a part of `path` is `.git` or `.mdame`.
+pub fn in_git_or_mdame(path: &Path) -> bool {
+    path.components()
+        .any(|part| is_git_or_mdame(part.as_os_str()))
+}
+
 /// Whether a part of `path` is hidden: there, the tree and the editor take
 /// markdown only.
 pub fn is_hidden(path: &Path) -> bool {
@@ -125,10 +131,7 @@ impl Workspace {
         // canonicalize must not leave `root` naming another one. If the
         // kernel cannot tell, as without /proc, the resolved path stands.
         let root = fd_path(&dir).unwrap_or(root);
-        if root
-            .components()
-            .any(|part| is_git_or_mdame(part.as_os_str()))
-        {
+        if in_git_or_mdame(&root) {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
                 "mdame does not open a folder in .git or .mdame",

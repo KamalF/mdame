@@ -225,7 +225,7 @@ fn open_code(access: &mut Access, query: Option<&str>) -> Code {
     if code.used {
         codes.remove(index);
         Code::Stolen
-    } else if code.made.elapsed() < code.life {
+    } else if code.is_live() {
         code.used = true;
         Code::Fresh
     } else {
@@ -422,9 +422,9 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Node>, ApiError> {
-    let node = tokio::task::spawn_blocking(move || tree::build(&app.workspace)).await?;
-    Ok(Json(node))
+async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Tree>, ApiError> {
+    let tree = tokio::task::spawn_blocking(move || tree::build(&app.workspace)).await?;
+    Ok(Json(tree))
 }
 
 #[derive(Deserialize)]

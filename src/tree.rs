@@ -31,15 +31,21 @@ pub struct Node {
     pub modified: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
-    /// On the root only: why the walk refused the whole folder, as the
-    /// terminal says it.
+}
+
+/// The root node, with the fields of the root only.
+#[derive(Debug, Serialize)]
+pub struct Tree {
+    #[serde(flatten)]
+    pub root: Node,
+    /// Why the walk refused the whole folder, as the terminal says it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
 }
 
 /// The viewable files of the workspace, by folder. Folders with no viewable
 /// file are left out.
-pub fn build(workspace: &Workspace) -> Node {
+pub fn build(workspace: &Workspace) -> Tree {
     let root = &workspace.root;
     let hidden_root = is_hidden(root);
     let walked = walk(root, |entry| {
@@ -59,9 +65,10 @@ pub fn build(workspace: &Workspace) -> Node {
         let parts: Vec<&str> = relative.split('/').collect();
         top.insert(&parts, file);
     }
-    let mut node = top.into_node(String::new(), String::new());
-    node.refused = refused;
-    node
+    Tree {
+        root: top.into_node(String::new(), String::new()),
+        refused,
+    }
 }
 
 /// On 15,000 folders, 4 threads walk in 0.19 s, and 12 in 0.12 s. But each
@@ -576,7 +583,6 @@ impl Folder {
             family: Some(file.family),
             modified: file.modified,
             children: Vec::new(),
-            refused: None,
         });
         let children: Vec<Node> = folders.chain(files).collect();
         let modified = children
@@ -591,7 +597,6 @@ impl Folder {
             family: None,
             modified,
             children,
-            refused: None,
         }
     }
 }
@@ -610,7 +615,7 @@ mod tests {
     }
 
     fn walk(root: &Path) -> Node {
-        build(&Workspace::open(root).unwrap())
+        build(&Workspace::open(root).unwrap()).root
     }
 
     fn tree_paths(node: &Node) -> Vec<String> {
@@ -718,10 +723,10 @@ mod tests {
     /// `walk`, which fails this test rather than block it on a FIFO. The walk
     /// that blocks still holds the walk lock, so the other tests that walk
     /// wait too.
-    fn walk_within_seconds(root: &Path) -> Node {
+    fn walk_within_seconds(root: &Path) -> Tree {
         let (sender, receiver) = std::sync::mpsc::channel();
         let root = root.to_owned();
-        std::thread::spawn(move || sender.send(walk(&root)));
+        std::thread::spawn(move || sender.send(build(&Workspace::open(&root).unwrap())));
         let wait = std::time::Duration::from_secs(5);
         receiver.recv_timeout(wait).expect("the walk ends")
     }
@@ -751,7 +756,7 @@ mod tests {
         }
         fs::write(root.path().join("fine/.gitignore"), "").unwrap();
 
-        let paths = tree_paths(&walk_within_seconds(root.path()));
+        let paths = tree_paths(&walk_within_seconds(root.path()).root);
         assert_eq!(paths, ["", "fine", "fine/a.md"]);
     }
 
@@ -784,7 +789,7 @@ mod tests {
         fs::write(fine.join("common/info/exclude"), "b.md\n").unwrap();
         write(root.path(), "fine/b.md", 1);
 
-        let paths = tree_paths(&walk_within_seconds(root.path()));
+        let paths = tree_paths(&walk_within_seconds(root.path()).root);
         assert_eq!(paths, ["", "fine", "fine/a.md"]);
     }
 
@@ -800,7 +805,7 @@ mod tests {
             fs::write(root.path().join(format!("{index}/.gitignore")), &blank).unwrap();
         }
 
-        let paths = tree_paths(&walk_within_seconds(root.path()));
+        let paths = tree_paths(&walk_within_seconds(root.path()).root);
         let shown = paths.iter().filter(|path| path.ends_with("/a.md")).count();
         assert_eq!(shown as u64, fit);
     }
@@ -912,14 +917,14 @@ mod tests {
         let root = crate::workspace::tempdir();
         write(root.path(), "a.md", 1);
         mkfifo(&root.path().join(".gitignore"));
-        assert_eq!(tree_paths(&walk_within_seconds(root.path())), [""]);
+        assert_eq!(tree_paths(&walk_within_seconds(root.path()).root), [""]);
 
         let parent = crate::workspace::tempdir();
         mkfifo(&parent.path().join(".ignore"));
         write(parent.path(), "notes/a.md", 1);
         let notes = parent.path().join("notes");
         let tree = walk_within_seconds(&notes);
-        assert_eq!(tree_paths(&tree), [""]);
+        assert_eq!(tree_paths(&tree.root), [""]);
         let ignore = parent.path().canonicalize().unwrap().join(".ignore");
         let expected = format!("{} is not a regular file", ignore.display());
         assert_eq!(tree.refused, Some(expected));
@@ -929,7 +934,7 @@ mod tests {
         fs::create_dir_all(outer.path().join("repo/.git")).unwrap();
         write(outer.path(), "repo/notes/a.md", 1);
         let notes = outer.path().join("repo/notes");
-        assert_eq!(tree_paths(&walk_within_seconds(&notes)), [""]);
+        assert_eq!(tree_paths(&walk_within_seconds(&notes).root), [""]);
     }
 
     #[test]
@@ -947,7 +952,7 @@ mod tests {
         symlink(outer.path().join("a/b"), &docs).unwrap();
 
         let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || sender.send(build(&workspace)));
+        std::thread::spawn(move || sender.send(build(&workspace).root));
         let wait = std::time::Duration::from_secs(5);
         let tree = receiver.recv_timeout(wait).expect("the walk ends");
         assert_eq!(tree_paths(&tree), [""]);

@@ -118,7 +118,9 @@ lists the options.
 If a mdame runs already and serves `PATH`, `mdame PATH` opens a new tab on that
 mdame, then exits: no second server starts. A mdame serves its folder and each
 file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
-`-H` or `--read-only`, mdame always starts a new server.
+`-H` or `--read-only`, mdame always starts a new server. If another account can
+write in mdame's state folder, `~/.local/state/mdame/`, mdame warns, names the
+`chmod 700` that fixes it, and starts a new server: `--reuse` fails instead.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

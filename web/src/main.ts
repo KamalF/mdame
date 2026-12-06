@@ -12,7 +12,7 @@ import { icon, iconButton } from "./icons.ts";
 import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
 import * as moves from "./moves.ts";
-import { selectionQuote } from "./quote.ts";
+import { copiedNote, selectionQuote } from "./quote.ts";
 import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
 import * as sidebar from "./sidebar.ts";
@@ -512,7 +512,7 @@ async function copyQuote() {
   }
   try {
     await writeClipboard(quote.text);
-    flash(`Copied lines ${quote.range.replace("-", "–")} as a quote`);
+    flash(copiedNote(quote.range));
   } catch {
     flash(copyFailure());
   }

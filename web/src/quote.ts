@@ -48,6 +48,12 @@ export function quoteText(path: string, source: string, from: number, to: number
   return { text: `${path}:${range}\n${quoted.join("\n")}\n\n`, range };
 }
 
+/** The note of the status bar after a copy of the lines of `range`. */
+export function copiedNote(range: string): string {
+  const lines = range.includes("-") ? "lines" : "line";
+  return `Copied ${lines} ${range.replace("-", "–")} as a quote`;
+}
+
 /** The deepest node at a point given as an element and a child index:
  * a triple click ends its selection so, at the start of the next block. */
 function leaf(node: Node, offset: number, atEnd: boolean): [Node, number] {
@@ -89,14 +95,43 @@ function pointLine(
   return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
 }
 
+/** The first and the last line of the blocks of `article`, or null if it
+ * has no block. */
+function articleLines(article: HTMLElement): { first: number; last: number } | null {
+  let first = Infinity;
+  let last = 0;
+  for (const element of article.querySelectorAll<HTMLElement>("[data-sourcepos]")) {
+    const block = blockOf(element.dataset.sourcepos!);
+    if (!block) continue;
+    first = Math.min(first, block.start);
+    last = Math.max(last, block.end);
+  }
+  return last === 0 ? null : { first, last };
+}
+
 /** The quote of the lines that the selection in `article` covers, or null
- * if it covers no line of the source. */
+ * if it covers no line of the source. A point after the article counts as
+ * its last line: a triple click on the last block, or a drag past it, ends
+ * the selection in the status bar. A point before it counts as its first
+ * line. */
 export function selectionQuote(article: HTMLElement, path: string, source: string): Quote | null {
   const selection = getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  const from = pointLine(article, leaf(range.startContainer, range.startOffset, false), source, false);
-  const to = pointLine(article, leaf(range.endContainer, range.endOffset, true), source, true);
+  const inside = document.createRange();
+  inside.selectNodeContents(article);
+  const start = inside.comparePoint(range.startContainer, range.startOffset);
+  const end = inside.comparePoint(range.endContainer, range.endOffset);
+  if (start > 0 || end < 0) return null;
+  const edges = start < 0 || end > 0 ? articleLines(article) : null;
+  const from =
+    start < 0
+      ? (edges?.first ?? null)
+      : pointLine(article, leaf(range.startContainer, range.startOffset, false), source, false);
+  const to =
+    end > 0
+      ? (edges?.last ?? null)
+      : pointLine(article, leaf(range.endContainer, range.endOffset, true), source, true);
   if (from === null || to === null) return null;
   return quoteText(path, source, from, Math.max(from, to));
 }

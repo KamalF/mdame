@@ -16,9 +16,13 @@ const DEFAULTS: [(&str, &[&str]); 8] = [
     ("help", &["?"]),
 ];
 
-/// A key, or a list of keys.
+/// A key, or a list of keys. Without `expecting`, a value of another type
+/// gives an error that names this type.
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "give a key, such as \"e\", or a list of keys, such as [\"h\", \"r\"]"
+)]
 pub enum KeyList {
     One(String),
     Many(Vec<String>),
@@ -143,6 +147,21 @@ mod tests {
         }
         assert!(bindings("edit = \"é\"\n").is_ok());
         assert!(bindings("edit = \"E\"\n").is_ok());
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_type_says_what_to_give() {
+        for bad in ["1", "[\"a\", 2]", "true", "{ key = \"e\" }"] {
+            let error = toml::from_str::<Keys>(&format!("edit = {bad}\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(
+                    "give a key, such as \"e\", or a list of keys, such as [\"h\", \"r\"]"
+                ) && !error.contains("KeyList"),
+                "{bad}: {error}"
+            );
+        }
     }
 
     #[test]

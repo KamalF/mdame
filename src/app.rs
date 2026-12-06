@@ -12,11 +12,14 @@ use tokio::sync::broadcast;
 
 use crate::config::{self, Config};
 use crate::error::io_message;
+use crate::handoff;
 use crate::server;
 use crate::watch::{self, EVENT_CAPACITY, Event};
 use crate::workspace::Workspace;
 
 const PORT_ATTEMPTS: usize = 10;
+const DEFAULT_PORT: u16 = 4891;
+const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 /// The browser uses the code of the URL that mdame opens at once.
 pub const OPENED_CODE_LIFE: Duration = Duration::from_secs(60);
@@ -26,13 +29,16 @@ pub const PRINTED_CODE_LIFE: Duration = Duration::from_secs(600);
 #[derive(Parser)]
 #[command(version)]
 pub struct Args {
+    // No default_value: a port or an address that the command gives asks
+    // for a new mdame, even the default one. The help names the defaults.
     /// Port to listen on; if it is in use, the next free one is taken
-    #[arg(short, long, default_value_t = 4891)]
-    pub port: u16,
+    /// [default: 4891]
+    #[arg(short, long)]
+    pub port: Option<u16>,
 
-    /// Address to listen on
-    #[arg(short = 'H', long, default_value = "127.0.0.1")]
-    pub host: IpAddr,
+    /// Address to listen on [default: 127.0.0.1]
+    #[arg(short = 'H', long)]
+    pub host: Option<IpAddr>,
 
     /// Show debug logs
     #[arg(short, long)]
@@ -45,6 +51,11 @@ pub struct Args {
     /// Refuse every change to the files, and offer no editor
     #[arg(long)]
     pub read_only: bool,
+
+    /// Only open the path in a mdame that runs already; fail if none serves
+    /// it
+    #[arg(long, conflicts_with_all = ["port", "host", "read_only"])]
+    pub reuse: bool,
 
     /// Folder or file to open
     #[arg(default_value = ".")]
@@ -116,14 +127,18 @@ pub fn open_workspace(path: &Path, events: broadcast::Sender<Event>) -> io::Resu
 }
 
 pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    let state_dir = config::state_dir().ok_or("set HOME or XDG_STATE_HOME: no home folder")?;
+    if handoff::hand_off(&args, &state_dir).await? {
+        return Ok(());
+    }
     let config_dir = config::config_dir().ok_or("set HOME or XDG_CONFIG_HOME: no home folder")?;
     let config = config::load(&config_dir.join("config.toml"))?;
-    let state_dir = config::state_dir().ok_or("set HOME or XDG_STATE_HOME: no home folder")?;
-    let listener = bind_first_free(args.host, args.port, PORT_ATTEMPTS).await?;
+    let host = args.host.unwrap_or(DEFAULT_HOST);
+    let listener = bind_first_free(host, args.port.unwrap_or(DEFAULT_PORT), PORT_ATTEMPTS).await?;
     let addr = listener.local_addr()?;
     // On loopback, the token is kept, so that tabs and bookmarks survive a
     // restart. Beyond, its URL goes to other devices: it lasts one run.
-    let token_file = args.host.is_loopback().then(|| state_dir.join("token"));
+    let token_file = host.is_loopback().then(|| state_dir.join("token"));
     let kept = token_file.as_deref().and_then(|path| {
         kept_token(&state_dir, path)
             .inspect_err(|error| {
@@ -158,11 +173,15 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         read_only: args.read_only,
     });
 
+    // Beyond loopback, as for the token, a run leaves nothing in the state
+    // folder: a share on the network takes no handoff.
+    if host.is_loopback() {
+        handoff::listen(&handoff::instances_dir(&state_dir), state.clone());
+    }
     print_urls(addr, &printed, &token);
-    let linux = cfg!(target_os = "linux");
     if args.no_open {
         // The printed URL is enough.
-    } else if has_display(linux, |name| std::env::var_os(name).is_some()) {
+    } else if can_show_browser() {
         if let Err(error) = open::that_detached(code_url(addr, &opened)) {
             tracing::warn!("could not open the browser: {error}");
         }
@@ -187,6 +206,11 @@ async fn bind_first_free(ip: IpAddr, first: u16, attempts: usize) -> io::Result<
     ))
 }
 
+pub(crate) fn can_show_browser() -> bool {
+    let linux = cfg!(target_os = "linux");
+    has_display(linux, |name| std::env::var_os(name).is_some())
+}
+
 /// Without a display, as over SSH, no browser comes: the opened code would
 /// only wait on a command line that other accounts can read. Only Linux
 /// tells it by these variables.
@@ -201,7 +225,7 @@ fn code_url(addr: SocketAddr, code: &str) -> String {
 
 /// 0.0.0.0 and :: are not addresses to connect to, and some browsers refuse
 /// them, so the browser on this machine goes through loopback instead.
-fn browser_addr(addr: SocketAddr) -> SocketAddr {
+pub(crate) fn browser_addr(addr: SocketAddr) -> SocketAddr {
     let loopback: IpAddr = match addr.ip() {
         ip if !ip.is_unspecified() => return addr,
         IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),

@@ -88,13 +88,22 @@ Then run `mdame` at the root of the project, and ask Claude Code for a plan.
    opens diff mode, where "Last seen" shows the text that you last saw, and
    its Restore button brings it back.
 
+An agent can also show you a file: `mdame --reuse docs/plan.md` opens it in a
+new tab of the mdame that serves the project, then exits. If no mdame serves
+the file, the command fails, instead of starting a server that would outlive
+the agent's command. To tell Claude Code, add a line such as this one to your
+`CLAUDE.md`: "To show me a markdown file, run `mdame --reuse <file>`."
+
 Each request to mdame needs a token, so that other programs on your machine
 cannot change your files through it. An agent that can read the token can use
 it too. If your agent runs in a sandbox, deny it reads of
 `~/.local/state/mdame/` (or `$XDG_STATE_HOME/mdame/`), which holds the token,
 and of your browser's profile, whose cookies hold it too. Also give it a PID
 namespace of its own: the URL that mdame opens is on the command line of your
-browser for a moment, with a code that stands for the token.
+browser for a moment, with a code that stands for the token. The state folder
+also holds the sockets that `--reuse` uses, and a socket gives a code too: if
+your sandbox controls Unix sockets apart from files, deny the agent those
+sockets as well. An agent in such a sandbox cannot use `--reuse`.
 
 ## Usage
 
@@ -105,6 +114,11 @@ mdame [PATH]
 mdame opens the folder or file at `PATH` in your browser. Without `PATH`, it
 opens the current folder. By default, it listens on 127.0.0.1. `mdame --help`
 lists the options.
+
+If a mdame runs already and serves `PATH`, `mdame PATH` opens a new tab on that
+mdame, then exits: no second server starts. A mdame serves its folder and each
+file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
+`-H` or `--read-only`, mdame always starts a new server.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

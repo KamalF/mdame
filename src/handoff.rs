@@ -1,0 +1,436 @@
+//! The handoff: `mdame <path>`, where a running mdame serves that path,
+//! opens a tab on that mdame instead of a second server.
+//!
+//! Each mdame on loopback listens on a Unix socket in the private state
+//! folder, not on its TCP port: a request there would have to carry the
+//! token, and a port that another program holds now would get it. Only the
+//! same user can reach the folder, and only a mdame makes a socket there.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{self, ErrorKind, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::time::timeout;
+
+use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, new_token};
+use crate::config;
+use crate::error::io_message;
+use crate::workspace::is_git_or_mdame;
+
+/// The longest request line, newline included. A canonical path takes 4 KiB
+/// at most, and 24 KiB once escaped in JSON.
+pub const LINE_LIMIT: usize = 64 * 1024;
+/// A client that sends nothing must not hold a task for good.
+const SERVER_WAIT: Duration = Duration::from_secs(2);
+/// A mdame stopped with Ctrl+Z accepts a connection but never answers: a
+/// command must not wait for it long.
+const CLIENT_WAIT: Duration = Duration::from_secs(1);
+/// The room in `sun_path` of `sockaddr_un`, with its final NUL.
+const SOCKET_PATH_ROOM: usize = if cfg!(target_os = "macos") { 104 } else { 108 };
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    path: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reply {
+    /// Opens the path in that mdame, through a one-use code.
+    Url(String),
+    Refused(String),
+}
+
+/// The folder of the sockets, one per running mdame.
+pub fn instances_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("instances")
+}
+
+/// Whether the command asks for no server of its own: a port, an address
+/// or `--read-only` each need a new mdame.
+pub fn may_hand_off(args: &Args) -> bool {
+    args.port.is_none() && args.host.is_none() && !args.read_only
+}
+
+/// Opens the path of `args` in a running mdame that serves it, if the
+/// command may hand off. `Ok(true)` if one did. With `--reuse`, no mdame
+/// that serves it is an error.
+pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
+    if !may_hand_off(args) {
+        return Ok(false);
+    }
+    let path = args
+        .path
+        .canonicalize()
+        .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
+    if let Some(url) = find(&instances_dir(state_dir), &path).await {
+        show(&url, &path, args.no_open);
+        return Ok(true);
+    }
+    if !args.reuse {
+        return Ok(false);
+    }
+    let place = if path.is_dir() {
+        path.display().to_string()
+    } else {
+        format!("a folder that holds {}", path.display())
+    };
+    Err(format!(
+        "start mdame in {place} first: no running mdame serves it"
+    ))
+}
+
+/// Opens the browser on `url`, as a first start does, or prints it. Not
+/// println: a closed stdout must not stop the command with a panic.
+fn show(url: &str, path: &Path, no_open: bool) {
+    let mut out = io::stdout();
+    let display = app::can_show_browser();
+    if !no_open && display {
+        match open::that_detached(url) {
+            Ok(()) => {
+                let (origin, path) = (origin(url), path.display());
+                let _ = writeln!(out, "mdame on {origin} opened {path}");
+                return;
+            }
+            Err(error) => tracing::warn!("could not open the browser: {error}"),
+        }
+    }
+    let _ = writeln!(out, "mdame on {url}");
+    if !no_open && !display {
+        tracing::info!("no display: open the URL above in a browser");
+    }
+}
+
+/// `http://127.0.0.1:4891` of `http://127.0.0.1:4891/view/a.md?c=…`.
+fn origin(url: &str) -> &str {
+    url.match_indices('/')
+        .nth(2)
+        .map_or(url, |(slash, _)| &url[..slash])
+}
+
+/// Asks each running mdame for a URL that opens `path`: the first that
+/// serves it answers.
+pub async fn find(dir: &Path, path: &Path) -> Option<String> {
+    let Some(path) = path.to_str() else {
+        tracing::debug!("no handoff: the path is not UTF-8");
+        return None;
+    };
+    for socket in sockets(dir) {
+        let shown = socket.display();
+        match ask(&socket, path).await {
+            Ok(Reply::Url(url)) if url.starts_with("http://") => return Some(url),
+            Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of mdame: {url}"),
+            Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
+            // No mdame listens there any more: it stopped without removing
+            // the file, after a crash or a Ctrl+C.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionRefused | ErrorKind::NotFound
+                ) =>
+            {
+                tracing::debug!("{shown}: removed: {}", io_message(&error));
+                let _ = fs::remove_file(&socket);
+            }
+            Err(error) => tracing::debug!("{shown}: {}", io_message(&error)),
+        }
+    }
+    None
+}
+
+/// The sockets of `dir`, by port.
+fn sockets(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut sockets: Vec<(u16, PathBuf)> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name();
+            let port = name.to_str()?.strip_suffix(".sock")?.parse().ok()?;
+            let path = dir.join(name);
+            fits(&path).then_some((port, path))
+        })
+        .collect();
+    sockets.sort();
+    sockets.into_iter().map(|(_, path)| path).collect()
+}
+
+fn fits(socket: &Path) -> bool {
+    let fits = socket.as_os_str().len() < SOCKET_PATH_ROOM;
+    if !fits {
+        tracing::debug!(
+            "no handoff: the path is too long for a socket: {}",
+            socket.display()
+        );
+    }
+    fits
+}
+
+/// Sends one request to the mdame of `socket`.
+pub async fn ask(socket: &Path, path: &str) -> io::Result<Reply> {
+    timeout(CLIENT_WAIT, async {
+        let mut stream = UnixStream::connect(socket).await?;
+        let mut line = serde_json::to_vec(&Request { path: path.into() })?;
+        line.push(b'\n');
+        stream.write_all(&line).await?;
+        let line = read_line(&mut stream)
+            .await?
+            .map_err(|reason| io::Error::new(ErrorKind::InvalidData, reason))?;
+        Ok(serde_json::from_slice(&line)?)
+    })
+    .await?
+}
+
+/// Listens on `<dir>/<port>.sock`, for the commands that hand a path to
+/// this mdame. Gives the path of the socket.
+pub fn listen(dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
+    let socket = dir.join(format!("{}.sock", app.addr.port()));
+    if !fits(&socket) {
+        return None;
+    }
+    let listener = bind(dir, &socket)
+        .inspect_err(|error| {
+            let (socket, error) = (socket.display(), io_message(error));
+            tracing::warn!("other mdame commands cannot open their files here: {socket}: {error}");
+        })
+        .ok()?;
+    tokio::spawn(accept(listener, app));
+    Some(socket)
+}
+
+fn bind(dir: &Path, socket: &Path) -> io::Result<UnixListener> {
+    config::private_folder(dir)?;
+    // The bind of the TCP port proves that no other mdame holds that port:
+    // a file of the same name is stale.
+    match fs::remove_file(socket) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    UnixListener::bind(socket)
+}
+
+async fn accept(listener: UnixListener, app: Arc<AppState>) {
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(answer(stream, app.clone()));
+            }
+            Err(error) => {
+                tracing::debug!("handoff: {}", io_message(&error));
+                // Such as too many open files: a retry at once fails again.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
+    let reply = match timeout(SERVER_WAIT, read_line(&mut stream)).await {
+        Ok(Ok(Ok(line))) => reply(&app, &line).await,
+        Ok(Ok(Err(reason))) => Reply::Refused(reason),
+        Ok(Err(error)) => Reply::Refused(io_message(&error)),
+        Err(_) => Reply::Refused("no request within 2 s".into()),
+    };
+    let mut line = serde_json::to_vec(&reply).expect("a reply is strings");
+    line.push(b'\n');
+    // A client that went away needs no answer.
+    let _ = timeout(SERVER_WAIT, stream.write_all(&line)).await;
+}
+
+/// One line, up to `LINE_LIMIT` bytes, or the reason to refuse it.
+async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Result<Vec<u8>, String>> {
+    let mut line = Vec::new();
+    let limit = LINE_LIMIT as u64 + 1;
+    BufReader::new(read.take(limit))
+        .read_until(b'\n', &mut line)
+        .await?;
+    if line.len() > LINE_LIMIT {
+        let kib = LINE_LIMIT / 1024;
+        return Ok(Err(format!("the line is over {kib} KiB")));
+    }
+    Ok(Ok(line))
+}
+
+async fn reply(app: &AppState, line: &[u8]) -> Reply {
+    let request: Request = match serde_json::from_slice(line) {
+        Ok(request) => request,
+        Err(error) => return Reply::Refused(format!("not a request: {error}")),
+    };
+    let root = app.workspace.root.clone();
+    let resolved = tokio::task::spawn_blocking(move || resolve(&root, &request.path)).await;
+    let (page, shown) = match resolved {
+        Ok(Ok(resolved)) => resolved,
+        Ok(Err(reason)) => return Reply::Refused(reason),
+        Err(error) => return Reply::Refused(error.to_string()),
+    };
+    let Ok(code) = new_token() else {
+        return Reply::Refused("the OS gave no random bytes".into());
+    };
+    {
+        let mut access = app.access.lock().unwrap_or_else(PoisonError::into_inner);
+        // An unused code past its life lets nothing in. Without this, each
+        // handoff would add a code for good.
+        let codes = &mut access.open_codes;
+        codes.retain(|code| code.used || code.made.elapsed() < code.life);
+        codes.push(OpenCode::new(code.clone(), OPENED_CODE_LIFE));
+    }
+    tracing::info!("opened {shown} for another mdame command");
+    let addr = app::browser_addr(app.addr);
+    Reply::Url(format!("http://{addr}/{page}?c={code}"))
+}
+
+/// The page that shows the path that a client asked for, and the name of
+/// that path for the log.
+fn resolve(root: &Path, asked: &str) -> Result<(String, String), String> {
+    let path =
+        fs::canonicalize(asked).map_err(|error| format!("{asked}: {}", io_message(&error)))?;
+    let is_file = fs::metadata(&path).is_ok_and(|metadata| metadata.is_file());
+    let page = page(root, &path, is_file)?;
+    let shown = match path.strip_prefix(root) {
+        Ok(relative) if !relative.as_os_str().is_empty() => relative,
+        _ => root,
+    };
+    Ok((page, shown.display().to_string()))
+}
+
+/// The page that shows `path`, a canonical path: the root folder, or a file
+/// in it. A subfolder makes a workspace of its own.
+fn page(root: &Path, path: &Path, is_file: bool) -> Result<String, String> {
+    if path == root {
+        return Ok(String::new());
+    }
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| "outside the folder of this mdame".to_owned())?;
+    if !is_file {
+        return Err("not a file: a subfolder makes a workspace of its own".into());
+    }
+    if relative
+        .components()
+        .any(|part| is_git_or_mdame(part.as_os_str()))
+    {
+        return Err("mdame does not open a file in .git or .mdame".into());
+    }
+    let relative = relative.to_str().ok_or("the path is not UTF-8")?;
+    Ok(format!("view/{}", encode_path(relative)))
+}
+
+/// Percent-encodes each byte of `path` but letters, digits, `-._~` and the
+/// slashes between its names.
+fn encode_path(path: &str) -> String {
+    let mut encoded = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn args(line: &[&str]) -> Args {
+        Args::try_parse_from([&["mdame"], line].concat()).unwrap()
+    }
+
+    #[test]
+    fn only_a_command_that_asks_for_no_server_of_its_own_hands_off() {
+        let cases: [(&[&str], bool); 9] = [
+            (&[], true),
+            (&["docs/plan.md"], true),
+            (&["--no-open", "-v"], true),
+            (&["--reuse", "a.md"], true),
+            (&["-p", "5000"], false),
+            // The default port, given: the command asks for that port.
+            (&["-p", "4891"], false),
+            (&["-H", "127.0.0.1"], false),
+            (&["--host", "0.0.0.0"], false),
+            (&["--read-only"], false),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(may_hand_off(&args(line)), expected, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn reuse_conflicts_with_the_flags_of_a_new_server() {
+        for flag in [&["-p", "5000"][..], &["-H", "::1"], &["--read-only"]] {
+            let line = [&["mdame", "--reuse"], flag].concat();
+            assert!(Args::try_parse_from(&line).is_err(), "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_percent_encoded_but_its_slashes() {
+        let cases = [
+            ("a.md", "a.md"),
+            ("docs/plan-2_v1~.md", "docs/plan-2_v1~.md"),
+            ("a b#c?.md", "a%20b%23c%3F.md"),
+            ("é/100%.md", "%C3%A9/100%25.md"),
+            ("x&t=1+y.md", "x%26t%3D1%2By.md"),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(encode_path(path), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_mdame_serves_its_root_and_the_files_in_it() {
+        let root = Path::new("/ws");
+        let cases = [
+            ("/ws", false, Ok("")),
+            ("/ws/a.md", true, Ok("view/a.md")),
+            ("/ws/docs/a b.md", true, Ok("view/docs/a%20b.md")),
+            ("/ws/.claude/plan.md", true, Ok("view/.claude/plan.md")),
+            ("/ws/docs", false, Err("not a file")),
+            ("/ws/.git/config", true, Err(".git")),
+            ("/ws/.MDAME/history/a.md", true, Err(".git")),
+            ("/wsx/a.md", true, Err("outside")),
+            ("/a.md", true, Err("outside")),
+        ];
+        for (path, is_file, expected) in cases {
+            let got = page(root, Path::new(path), is_file);
+            match (got, expected) {
+                (Ok(page), Ok(expected)) => assert_eq!(page, expected, "{path}"),
+                (Err(reason), Err(part)) => assert!(reason.contains(part), "{path}: {reason}"),
+                (got, _) => panic!("{path}: {got:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_origin_is_the_url_up_to_its_path() {
+        let url = "http://127.0.0.1:4891/view/a.md?c=x";
+        assert_eq!(origin(url), "http://127.0.0.1:4891");
+        assert_eq!(origin("http://[::1]:4891/?c=x"), "http://[::1]:4891");
+    }
+
+    #[test]
+    fn a_reply_is_one_json_object() {
+        let url = Reply::Url("http://127.0.0.1:4891/?c=x".into());
+        let json = serde_json::to_string(&url).unwrap();
+        assert_eq!(json, r#"{"url":"http://127.0.0.1:4891/?c=x"}"#);
+        let refused = serde_json::to_string(&Reply::Refused("no".into())).unwrap();
+        assert_eq!(refused, r#"{"refused":"no"}"#);
+    }
+
+    #[test]
+    fn a_socket_path_must_fit_in_sockaddr_un() {
+        assert!(fits(Path::new(
+            "/home/me/.local/state/mdame/instances/4891.sock"
+        )));
+        let long = format!("/{}/4891.sock", "a".repeat(100));
+        assert!(!fits(Path::new(&long)));
+    }
+}

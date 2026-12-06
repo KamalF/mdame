@@ -427,6 +427,15 @@ export function onClose(close: () => void) {
   closer = close;
 }
 
+let follower: (path: string, base: string) => Promise<boolean> = async () => false;
+
+/** `follow` runs when a check finds the file gone, with the version that
+ * the text started from. It tells whether the editor followed the file to
+ * a new path: on macOS, a rename comes as a removal and a creation. */
+export function onGone(follow: (path: string, base: string) => Promise<boolean>) {
+  follower = follow;
+}
+
 setVimCommands({
   save,
   close: () => closer(),
@@ -520,9 +529,10 @@ function check(current: Open) {
 
 /** `refused`: the server refused a save with 412 just before. */
 async function compare(current: Open, refused: boolean) {
+  const path = current.path;
   let disk: Source | null = null;
   try {
-    disk = await fetchSource(current.path);
+    disk = await fetchSource(path);
   } catch (error) {
     if ((error as ApiError).code !== "not_found") {
       current.error = (error as ApiError).message;
@@ -531,6 +541,14 @@ async function compare(current: Open, refused: boolean) {
     }
   }
   if (open !== current) return;
+  // Before the notice, which would show for a moment.
+  if (disk === null && !current.gone && (await follower(path, current.base))) {
+    if (refused) current.error = "Save again: the file moved on disk during the save.";
+    report();
+    return;
+  }
+  // The file moved meanwhile: the move asks for a check of its new path.
+  if (open !== current || current.path !== path) return;
   current.gone = disk === null;
   const reaction = reactToDisk(disk, current.base, isDirty());
   if (reaction.kind === "reload") reload(current, reaction.disk);

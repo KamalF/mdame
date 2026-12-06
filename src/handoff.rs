@@ -5,7 +5,8 @@
 //! folder, not on its TCP port: a request there would have to carry the
 //! token, and a port that another program holds now would get it. Only the
 //! same user can reach the folder, and only a mdame makes a socket there:
-//! both sides check that no other account can write in it.
+//! both sides check that no other account can write in it, or replace it
+//! through a folder above.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -22,6 +23,7 @@ use tokio::time::timeout;
 use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, new_token};
 use crate::config;
 use crate::error::io_message;
+use crate::safe_path::private_real_path;
 use crate::workspace::in_git_or_mdame;
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
@@ -48,10 +50,8 @@ pub enum Reply {
     Refused(String),
 }
 
-/// The folder of the sockets, one per running mdame.
-fn instances_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join("instances")
-}
+/// The folder of the sockets in the state folder, one per running mdame.
+const INSTANCES: &str = "instances";
 
 /// Whether the command asks for no server of its own: a port, an address
 /// or `--read-only` each need a new mdame.
@@ -125,10 +125,12 @@ pub async fn find(state_dir: &Path, path: &Path) -> Result<Option<String>, Strin
         tracing::debug!("no handoff: the path is not UTF-8");
         return Ok(None);
     };
-    if !private_folders(state_dir)? {
+    // Another account could otherwise put a socket of its own there, and
+    // each command would send it a path, then open the URL that it answers.
+    let Some(instances) = private_real_path(state_dir, INSTANCES)? else {
         return Ok(None);
-    }
-    for (port, socket) in sockets(&instances_dir(state_dir)) {
+    };
+    for (port, socket) in sockets(&instances) {
         let shown = socket.display();
         match ask(&socket, path).await {
             Ok(Reply::Url(url)) if is_url_of(port, &url) => return Ok(Some(url)),
@@ -158,23 +160,6 @@ fn is_url_of(port: u16, url: &str) -> bool {
     ["127.0.0.1", "[::1]", "localhost"]
         .iter()
         .any(|host| url.starts_with(&format!("http://{host}:{port}/")))
-}
-
-/// Checks the state folder and `instances` in it, as
-/// `config::shared_folder` does. Otherwise another account could put a
-/// socket of its own there, and each command would send it a path, then
-/// open the URL that it answers. A folder that is missing gives
-/// `Ok(false)`.
-fn private_folders(state_dir: &Path) -> Result<bool, String> {
-    for dir in [state_dir, &instances_dir(state_dir)] {
-        match config::shared_folder(dir) {
-            Ok(None) => {}
-            Ok(Some(reason)) => return Err(reason),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(format!("{}: {}", dir.display(), io_message(&error))),
-        }
-    }
-    Ok(true)
 }
 
 /// The sockets of `dir`, with their ports, by port.
@@ -219,38 +204,45 @@ pub async fn ask(socket: &Path, path: &str) -> io::Result<Reply> {
 }
 
 /// Listens on `<state folder>/instances/<port>.sock`, for the commands
-/// that hand a path to this mdame. Gives the path of the socket.
+/// that hand a path to this mdame. Gives the real path of the socket.
 pub fn listen(state_dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
-    let socket = instances_dir(state_dir).join(format!("{}.sock", app.addr.port()));
-    if !fits(&socket) {
-        return None;
-    }
-    let listener = bind(state_dir, &socket)
-        .inspect_err(|reason| {
+    match bind(state_dir, app.addr.port()) {
+        Ok(Some((listener, socket))) => {
+            tokio::spawn(accept(listener, app));
+            Some(socket)
+        }
+        Ok(None) => None,
+        Err(reason) => {
             tracing::warn!("other mdame commands cannot open their files here: {reason}");
-        })
-        .ok()?;
-    tokio::spawn(accept(listener, app));
-    Some(socket)
+            None
+        }
+    }
 }
 
-fn bind(state_dir: &Path, socket: &Path) -> Result<UnixListener, String> {
+/// `Ok(None)` if the path of the socket is too long.
+fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, String> {
     let failed =
         |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
+    let dir = state_dir.join(INSTANCES);
     // A folder that another account can write in keeps its rights. The
     // second check covers the folders that the first found missing.
-    private_folders(state_dir)?;
-    let dir = instances_dir(state_dir);
+    private_real_path(state_dir, INSTANCES)?;
     config::private_folder(&dir).map_err(|error| failed(&dir, error))?;
-    private_folders(state_dir)?;
+    let real = private_real_path(state_dir, INSTANCES)?
+        .ok_or_else(|| format!("{}: gone", dir.display()))?;
+    let socket = real.join(format!("{port}.sock"));
+    if !fits(&socket) {
+        return Ok(None);
+    }
     // The bind of the TCP port proves that no other mdame holds that port:
     // a file of the same name is stale.
-    if let Err(error) = fs::remove_file(socket)
+    if let Err(error) = fs::remove_file(&socket)
         && error.kind() != ErrorKind::NotFound
     {
-        return Err(failed(socket, error));
+        return Err(failed(&socket, error));
     }
-    UnixListener::bind(socket).map_err(|error| failed(socket, error))
+    let listener = UnixListener::bind(&socket).map_err(|error| failed(&socket, error))?;
+    Ok(Some((listener, socket)))
 }
 
 async fn accept(listener: UnixListener, app: Arc<AppState>) {

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -57,27 +57,6 @@ pub fn private_folder(path: &Path) -> io::Result<()> {
         .mode(0o700)
         .create(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-}
-
-/// Why another account could put a file of its own in `dir`, the state
-/// folder or a folder in it, if it could: `dir` is a link, belongs to
-/// another account, or a group or others can write in it. An error if
-/// `dir` cannot be read, such as a missing folder.
-pub fn shared_folder(dir: &Path) -> io::Result<Option<String>> {
-    let metadata = fs::symlink_metadata(dir)?;
-    let shown = dir.display();
-    let reason = if metadata.is_symlink() {
-        format!("{shown} is a link: make it a folder of yours")
-    } else if !metadata.is_dir() {
-        format!("{shown} is not a folder: make it a folder of yours")
-    } else if metadata.uid() != rustix::process::getuid().as_raw() {
-        format!("{shown} belongs to another account: delete it, or set XDG_STATE_HOME")
-    } else if metadata.mode() & 0o022 != 0 {
-        format!("others can write in {shown}: run chmod 700 {shown}")
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(reason))
 }
 
 pub fn state_dir() -> Option<PathBuf> {

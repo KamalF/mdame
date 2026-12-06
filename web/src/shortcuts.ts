@@ -24,6 +24,7 @@ export const HELP: Group[] = [
     shortcuts: [
       { keys: ["e"], action: "Edit the file", edits: true },
       { keys: ["h", "r"], action: "Compare with a revision", edits: true },
+      { keys: ["n"], action: "New file, in the folder of the file or of the row", edits: true },
       { keys: ["s"], action: "Search the contents of the files" },
       { keys: ["/"], action: "Filter the files by name" },
       { keys: ["b"], action: "Hide or show the sidebar" },

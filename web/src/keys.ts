@@ -15,7 +15,7 @@ export function isPlainClick(event: MouseEvent): boolean {
 }
 
 /** The keys of `bindKeys`. The shortcut help lists each one. */
-export const PAGE_KEYS = ["e", "h", "r", "s", "/", "b", "?"] as const;
+export const PAGE_KEYS = ["e", "h", "r", "n", "s", "/", "b", "?"] as const;
 
 export function bindKeys(map: Record<(typeof PAGE_KEYS)[number], () => void>) {
   addEventListener("keydown", (event: KeyboardEvent) => {

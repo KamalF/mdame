@@ -112,7 +112,7 @@ Milestone 12 takes six small items and two medium ones: arrow keys in the sideba
 | --- | --- | --- |
 | Custom key bindings | Small | A `[keys]` table in `config.toml` mapping action names to keys, sent in `/api/state`; `keys.ts` builds its map from it with the defaults as fallback. Two actions on one key stop mdame at start |
 | Alternative built-in themes: Catppuccin (Latte, Frappé, Macchiato, Mocha) and Minimal | Small | Extra CSS files. Catppuccin from its official palette and style guide, with `subtext1` as muted text in Latte (5.53:1; `subtext0` fails at 4.37). Minimal from its default HSL formulas, with Primer's code colours since it has none. Colours that fail the contrast checks are adjusted: see Design decisions. Both MIT |
-| New file with `n`, new-file editor | Small | Reuses the folder hover action |
+| New file with `n`, new-file editor | Small | Reuses the folder hover action. Done in milestone 15: the dialog starts in the folder of the focused row of the tree, else in the folder of the open file |
 | Arrow keys in the sidebar tree | Small | ↑↓ move between the visible rows. → opens a folder, or moves to its first row if it is open. ← closes a folder, or moves to the parent folder. Enter opens the file. As in the WAI-ARIA tree pattern. The filter's ↑↓ stay as they are |
 | Side-by-side diff in diff mode | Small | `MergeView` from `@codemirror/merge`, already a dependency, as a toggle beside the inline diff, remembered in `localStorage`. It needs width: with the sidebar open, each pane gets about 370 px on a 1280 px window |
 | Mono toggle | Small | Content in `--font-mono` at `--content-width-mono`; out of v1 on 29 October 2026 |
@@ -507,6 +507,7 @@ The front end is a small single-page app in TypeScript ES modules, bundled into 
 | `/` | Focus the sidebar filter |
 | `↑`, `↓`, `←`, `→` | Move in the sidebar tree |
 | `h`, `r` | Revisions (diff in the editor) |
+| `n` | New file, in the folder of the focused row of the tree, else of the open file |
 | `s` | Search the contents of the files |
 | `?` | Shortcut help |
 

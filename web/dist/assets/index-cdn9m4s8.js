@@ -1,1 +1,0 @@
-import{et,No,Do,Xo,Js}from"./main-vjdz3r69.js";import"./main-v2pyz7e3.js";import"./main-zh43jxjt.js";import"./main-nnw268bd.js";export{Js as javascript,et as javascriptLanguage,Do as jsxLanguage,Xo as tsxLanguage,No as typescriptLanguage};

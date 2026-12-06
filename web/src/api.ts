@@ -95,6 +95,23 @@ export async function send(
   return response;
 }
 
+/** What `/api/source` answers, with its `ETag` as the version. */
+export interface Source {
+  content: string;
+  version: string;
+  modified: number;
+}
+
+export async function fetchSource(path: string): Promise<Source> {
+  const response = await send("GET", `/api/source?path=${encodeURIComponent(path)}`);
+  return { ...(await response.json()), version: etagOf(response) };
+}
+
+/** Quotes included: a save sends it back as it is. */
+export function etagOf(response: Response): string {
+  return response.headers.get("ETag")!;
+}
+
 /** Whether the file behind `url` exists: a file too large or unreadable
  * to serve still does. */
 export async function exists(url: string): Promise<boolean> {

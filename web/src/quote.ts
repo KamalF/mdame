@@ -23,12 +23,18 @@ export function lineAt(
   return start;
 }
 
+/** A quote, and the lines that it covers, such as `3-4` or `3`. */
+export interface Quote {
+  text: string;
+  range: string;
+}
+
 /**
  * The text to paste into an agent: `path:from-to`, then the lines as a
  * markdown quote. Blank lines at either end are left out. Null if no line
  * is left.
  */
-export function quoteText(path: string, source: string, from: number, to: number): string | null {
+export function quoteText(path: string, source: string, from: number, to: number): Quote | null {
   const lines = source.split("\n");
   let first = Math.max(from, 1);
   let last = Math.min(to, lines.length);
@@ -39,7 +45,7 @@ export function quoteText(path: string, source: string, from: number, to: number
   const range = first === last ? `${first}` : `${first}-${last}`;
   // The blank line ends the quote, so the comment typed after it is not
   // part of it.
-  return `${path}:${range}\n${quoted.join("\n")}\n\n`;
+  return { text: `${path}:${range}\n${quoted.join("\n")}\n\n`, range };
 }
 
 /** The deepest node at a point given as an element and a child index:
@@ -79,13 +85,13 @@ function pointLine(
   const code = element.matches("pre");
   const inline = !code && (element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD));
   const kind = code ? "code" : inline ? "inline" : "block";
-  const fenced = /^\s*(```|~~~)/.test(source.split("\n")[block.start - 1] ?? "");
+  const fenced = code && /^\s*(```|~~~)/.test(source.split("\n")[block.start - 1] ?? "");
   return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
 }
 
 /** The quote of the lines that the selection in `article` covers, or null
  * if it covers no line of the source. */
-export function selectionQuote(article: HTMLElement, path: string, source: string): string | null {
+export function selectionQuote(article: HTMLElement, path: string, source: string): Quote | null {
   const selection = getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);

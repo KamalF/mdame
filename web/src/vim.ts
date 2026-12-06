@@ -49,15 +49,20 @@ function loadVim(): Promise<Extension> {
   return loading;
 }
 
+/** Vim mode if the user chose it and its code has loaded. */
+function chosen(): Extension {
+  return vimOn() && loaded ? loaded : [];
+}
+
 function apply(view: EditorView) {
-  view.dispatch({ effects: compartment.reconfigure(vimOn() && loaded ? loaded : []) });
+  view.dispatch({ effects: compartment.reconfigure(chosen()) });
 }
 
 /** The extension of an editor, whose vim mode follows the choice. It goes
  * before the other keymaps, so that vim sees Esc first. */
 export function vimMode(): Extension {
   return [
-    compartment.of(vimOn() && loaded ? loaded : []),
+    compartment.of(chosen()),
     ViewPlugin.define((view) => {
       views.add(view);
       if (vimOn() && !loaded) {

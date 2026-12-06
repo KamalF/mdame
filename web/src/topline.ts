@@ -9,10 +9,10 @@ export function blockFor(article: Element | null, line: number): HTMLElement | u
 }
 
 /** The source line of the first block whose top is in the view of
- * `pane`. Null at the top of the view, where front matter shows, and for
+ * `pane`. None at the top of the view, where front matter shows, and for
  * a file with no block. */
-export function viewTopLine(pane: HTMLElement): number | null {
-  if (pane.scrollTop === 0) return null;
+export function viewTopLine(pane: HTMLElement): number | undefined {
+  if (pane.scrollTop === 0) return undefined;
   const { blocks, elements } = blocksOf(pane.querySelector(":scope > article"));
   // 1 px up: a block scrolled to the top may start a fraction of a pixel
   // above the edge.
@@ -20,7 +20,7 @@ export function viewTopLine(pane: HTMLElement): number | null {
   const index = elements.findIndex(
     (element) => element.checkVisibility() && element.getBoundingClientRect().top >= edge,
   );
-  return index === -1 ? null : blocks[index].start;
+  return index === -1 ? undefined : blocks[index].start;
 }
 
 /** Scrolls `pane` so that the block that holds source line `line` is at

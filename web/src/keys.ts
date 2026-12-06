@@ -35,6 +35,11 @@ export function setBindings(keys: Bindings) {
   bindings = keys;
 }
 
+/** The bindings that `/api/state` gave. */
+export function currentBindings(): Bindings {
+  return bindings!;
+}
+
 /** The first key of `action`, to name it in a tooltip or a note. */
 export function firstKey(action: Action): string {
   return bindings?.[action]?.[0] ?? "";
@@ -54,7 +59,7 @@ export function keyMap(handlers: Record<Action, () => void>, keys: Bindings) {
 }
 
 export function bindKeys(handlers: Record<Action, () => void>) {
-  const map = keyMap(handlers, bindings!);
+  const map = keyMap(handlers, currentBindings());
   addEventListener("keydown", (event: KeyboardEvent) => {
     const handler = map.get(event.key);
     if (!handler || !shouldHandle(event)) return;

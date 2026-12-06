@@ -1,6 +1,6 @@
 import { modal } from "./dialogs.ts";
 import { icon } from "./icons.ts";
-import type { Action, Bindings } from "./keys.ts";
+import { type Action, type Bindings, currentBindings } from "./keys.ts";
 import { vimOn } from "./vim.ts";
 
 const REPOSITORY = "https://github.com/KamalF/mdame";
@@ -100,10 +100,10 @@ export function helpFor(
 }
 
 /** Opens the shortcut help, with `version` in its footer. */
-export function openHelp(version: string, readOnly: boolean, bindings: Bindings) {
+export function openHelp(version: string, readOnly: boolean) {
   const mac = /Mac/.test(navigator.platform);
   const body: Node[] = [];
-  for (const { group, shortcuts } of helpFor(readOnly, bindings)) {
+  for (const { group, shortcuts } of helpFor(readOnly, currentBindings())) {
     const title = document.createElement("h3");
     title.textContent = group;
     const list = document.createElement("dl");

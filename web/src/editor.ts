@@ -6,7 +6,7 @@ import { Compartment, type Extension, Prec, Text } from "@codemirror/state";
 import { keymap, type Panel, showPanel } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { basicSetup, EditorView } from "codemirror";
-import { type ApiError, isHeld, send } from "./api.ts";
+import { type ApiError, etagOf, fetchSource, isHeld, send, type Source } from "./api.ts";
 import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
 import { formatKeys } from "./format.ts";
 import { pasteImages } from "./paste.ts";
@@ -19,13 +19,6 @@ import { setupSplit } from "./split.ts";
 import { load, store } from "./storage.ts";
 import { setVimCommands, vimMode, vimOn } from "./vim.ts";
 import { editorClosed, lastSeen, message } from "./view.ts";
-
-/** What `/api/source` answers, with its `ETag` as the version. */
-interface Source {
-  content: string;
-  version: string;
-  modified: number;
-}
 
 /** How the editor opens. */
 export interface Opening {
@@ -143,16 +136,6 @@ function report() {
 
 /** Kept here as well: the browser may refuse to store it. */
 let previewOn = true;
-
-async function fetchSource(path: string): Promise<Source> {
-  const response = await send("GET", `/api/source?path=${encodeURIComponent(path)}`);
-  return { ...(await response.json()), version: etagOf(response) };
-}
-
-/** Quotes included: a save sends it back as it is. */
-function etagOf(response: Response): string {
-  return response.headers.get("ETag")!;
-}
 
 /** The last mount failed: its reason is on screen, and no editor is. */
 let failed = false;
@@ -347,9 +330,9 @@ function topHeight(view: EditorView): number {
   return view.scrollDOM.getBoundingClientRect().top - view.documentTop;
 }
 
-/** The line at the top of the editor, or null at the top of its text. */
-export function topLine(): number | null {
-  if (!open || open.view.scrollDOM.scrollTop === 0) return null;
+/** The line at the top of the editor. None at the top of its text. */
+export function topLine(): number | undefined {
+  if (!open || open.view.scrollDOM.scrollTop === 0) return undefined;
   const { view } = open;
   // 1 px down: the line that the editor scrolled to the top may start a
   // fraction of a pixel below the edge.

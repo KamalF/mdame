@@ -4,7 +4,7 @@ import "../styles/layout.css";
 import "../styles/components.css";
 import { api, errorFrom, exists, isHeld, request, setHold, type State } from "./api.ts";
 import { ChangeList, changesItem } from "./changelist.ts";
-import { copyButton, writeClipboard } from "./copy.ts";
+import { copyButton, copyFailure, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
 import type { EditorState, Opening } from "./editor.ts";
 import { applyFont } from "./font.ts";
@@ -79,7 +79,7 @@ function showStatus(state: State) {
     iconButton(
       "Keyboard shortcuts",
       "keyboard",
-      () => openHelp(state.version, readOnly, state.keys),
+      () => openHelp(state.version, readOnly),
       hint("Keyboard shortcuts", "help"),
     ),
     theme.themeButton(state.themes),
@@ -192,6 +192,14 @@ function editUrl(path: string): string {
 
 let routes = 0;
 
+/** The sidebar and the list of changes mark `path` as the open file. */
+function markOpen(path: string | null) {
+  sidebar.setCurrent(path);
+  if (!path) return;
+  changes.opened(path);
+  changesStatus.update(changes.paths);
+}
+
 /** Shows what the address names: the editor, as `opening` asks, or the
  * view. */
 function showRoute(opening: Opening = {}) {
@@ -200,11 +208,7 @@ function showRoute(opening: Opening = {}) {
   }
   const { path, editing } = route();
   const id = ++routes;
-  sidebar.setCurrent(path);
-  if (path) {
-    changes.opened(path);
-    changesStatus.update(changes.paths);
-  }
+  markOpen(path);
   if (editing && path) {
     fileStatus.replaceChildren();
     loadEditor().then(
@@ -238,7 +242,7 @@ function closeEditor() {
   const path = editedPath();
   if (path !== null) {
     const line = editor!.topLine();
-    closedAt = line === null ? null : { path, line };
+    closedAt = line === undefined ? null : { path, line };
   }
   editor?.unmount();
 }
@@ -252,10 +256,10 @@ async function mayLeaveEditor(): Promise<boolean> {
 let editingFromView = false;
 
 function startEditing(path: string, withRevisions = false) {
-  const line = view.shownPath() === path ? viewTopLine(content) : null;
+  const line = view.shownPath() === path ? viewTopLine(content) : undefined;
   history.pushState(null, "", editUrl(path));
   editingFromView = true;
-  showRoute({ revisions: withRevisions, line: line ?? undefined });
+  showRoute({ revisions: withRevisions, line });
 }
 
 /** The file that the view shows, if the editor may open it: as the Edit
@@ -410,9 +414,7 @@ function showMoved(from: string, to: string) {
   // found".
   if (view.shownPath() === from) view.renameShown(to);
   else view.renameSeen(from, to);
-  sidebar.setCurrent(to);
-  changes.opened(to);
-  changesStatus.update(changes.paths);
+  markOpen(to);
   refreshContent(to);
 }
 
@@ -434,9 +436,7 @@ function moveEditor(from: string, to: string) {
   const { path, editing } = route();
   if (editing && path === from) {
     history.replaceState(null, "", editUrl(to) + location.hash);
-    sidebar.setCurrent(to);
-    changes.opened(to);
-    changesStatus.update(changes.paths);
+    markOpen(to);
     // Closing would go back to the view of the old name.
     editingFromView = false;
   }
@@ -502,24 +502,19 @@ function flash(text: string) {
  * with their path and numbers, to paste into an agent. */
 async function copyQuote() {
   const path = view.shownPath();
-  const source = view.shownFile()?.source;
+  const file = view.shownFile();
   const article = content.querySelector<HTMLElement>(":scope > article");
-  if (route().editing || !path || view.shownFile()?.family !== "markdown" || !source || !article) {
-    return;
-  }
-  const quote = selectionQuote(article, path, source);
+  if (route().editing || !path || file?.family !== "markdown" || !file.source || !article) return;
+  const quote = selectionQuote(article, path, file.source);
   if (quote === null) {
     flash(`Select text of the file, then press ${firstKey("quote")}`);
     return;
   }
   try {
-    await writeClipboard(quote);
-    const lines = quote.slice(0, quote.indexOf("\n")).slice(path.length + 1);
-    flash(`Copied lines ${lines.replace("-", "–")} as a quote`);
+    await writeClipboard(quote.text);
+    flash(`Copied lines ${quote.range.replace("-", "–")} as a quote`);
   } catch {
-    flash(
-      isSecureContext ? "Copy failed" : "Copy failed: the clipboard works only through localhost",
-    );
+    flash(copyFailure());
   }
 }
 
@@ -577,7 +572,7 @@ async function showWorkspace(state: State) {
     },
     quote: copyQuote,
     search,
-    help: () => openHelp(state.version, readOnly, state.keys),
+    help: () => openHelp(state.version, readOnly),
   });
   const mounted = sidebar.mount(nav, {
     root,

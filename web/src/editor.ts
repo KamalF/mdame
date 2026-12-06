@@ -332,9 +332,12 @@ function topHeight(view: EditorView): number {
   return view.scrollDOM.getBoundingClientRect().top - view.documentTop;
 }
 
-/** The line at the top of the editor. None at the top of its text. */
+/** The line at the top of the editor: 0 at the top of its text, where the
+ * view shows its top too, whatever the `#…` of the address. None if no
+ * editor is open. */
 export function topLine(): number | undefined {
-  if (!open || open.view.scrollDOM.scrollTop === 0) return undefined;
+  if (!open) return undefined;
+  if (open.view.scrollDOM.scrollTop === 0) return 0;
   const { view } = open;
   // 1 px down: the line that the editor scrolled to the top may start a
   // fraction of a pixel below the edge.

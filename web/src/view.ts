@@ -92,7 +92,7 @@ export function viewHref(href: string): string {
 /** Shows the rendered file in `el`, and returns its `/api/file` answer, or
  * null when it failed or a later request replaced this one. With `line`,
  * the block of that source line shows at the top, in the place of the
- * `#…` target. */
+ * `#…` target: line 0 shows the top of the file. */
 export async function showFile(
   el: HTMLElement,
   path: string,

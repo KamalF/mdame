@@ -232,8 +232,8 @@ function showRoute(opening: Opening = {}) {
   }
 }
 
-/** The line at the top of the editor that closed last: the view of its
- * file starts there. */
+/** The line at the top of the editor that closed last, 0 at the top of its
+ * text: the view of its file starts there. */
 let closedAt: { path: string; line: number } | null = null;
 
 /** Closes the editor and keeps its top line for the view. It also

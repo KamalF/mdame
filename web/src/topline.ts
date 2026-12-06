@@ -30,8 +30,13 @@ export function viewTopLine(pane: HTMLElement): number | undefined {
 }
 
 /** Scrolls `pane` so that the block that holds source line `line` is at
- * its top. A file with no block stays where it is. */
+ * its top. Line 0 is the top of the pane, where front matter shows. A file
+ * with no block stays where it is. */
 export function showLine(pane: HTMLElement, line: number) {
+  if (line === 0) {
+    pane.scrollTop = 0;
+    return;
+  }
   let element: Element | null | undefined = blockFor(pane.querySelector(":scope > article"), line);
   // The content of a closed <details> keeps a box, laid out as if the
   // block were open, far below what shows: the <details> stands for it.

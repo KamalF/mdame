@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copiedNote, lineAt, quoteText, startsWithFence } from "./quote.ts";
+import { copiedNote, kindInBlock, lineAt, quoteText, startsWithFence } from "./quote.ts";
 
 test("a line break counts as a line of the source only in inline text and code", () => {
   expect(lineAt(4, 2, "inline", false)).toBe(6);
@@ -42,4 +42,31 @@ test("an indented code block has no fence", () => {
   expect(startsWithFence("    a();\n    b();", "1:1-2:8")).toBe(false);
   expect(startsWithFence(">     a();", "1:3-1:10")).toBe(false);
   expect(startsWithFence("a", "nonsense")).toBe(false);
+});
+
+test("the text of a tight list item, before its nested block, is inline text", () => {
+  // <li>a\na2\n<ul>…</ul>\n</li>, as comrak renders `- a\n  a2\n  - b`.
+  const tight = [
+    { block: false, text: "a\na2\n" },
+    { block: true, text: "b\n" },
+    { block: false, text: "\n" },
+  ];
+  expect(kindInBlock(tight, 0)).toBe("inline");
+  expect(kindInBlock(tight, 2)).toBe("block");
+  // A task item: the checkbox, then the text.
+  const task = [{ block: false, text: "" }, { block: false, text: " a\na2\n" }, { block: true, text: "b" }];
+  expect(kindInBlock(task, 1)).toBe("inline");
+});
+
+test("a gap between blocks counts no line break", () => {
+  // <li>\n<p>a</p>\n<ul>…</ul>\n</li>, as comrak renders a loose item.
+  const loose = [
+    { block: false, text: "\n" },
+    { block: true, text: "a" },
+    { block: false, text: "\n" },
+    { block: true, text: "b\n" },
+  ];
+  expect(kindInBlock(loose, 0)).toBe("block");
+  expect(kindInBlock(loose, 2)).toBe("block");
+  expect(kindInBlock([{ block: false, text: "a\nb" }], 0)).toBe("inline");
 });

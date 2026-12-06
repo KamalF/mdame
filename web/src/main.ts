@@ -11,6 +11,7 @@ import { applyFont } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
+import * as moves from "./moves.ts";
 import { selectionQuote } from "./quote.ts";
 import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
@@ -29,6 +30,9 @@ function loadEditor() {
   editorLoad ??= import("./editor.ts").then(
     (module) => {
       module.onClose(stopEditing);
+      module.onGone((path, base) =>
+        pairing.gone(editorFollower, path, (found) => found.version === base),
+      );
       return (editor = module);
     },
     (error) => {
@@ -291,14 +295,51 @@ function refreshContent(path: string) {
 }
 
 let contentTimer: ReturnType<typeof setTimeout> | undefined;
+/** One of the events of the coming render removed the open file, or a
+ * folder that holds it. */
+let removedSoon = false;
 
 /** A save often arrives as several events in one batch: they share one
  * render. */
-function refreshContentSoon(path: string) {
+function refreshContentSoon(path: string, removed: boolean) {
   clearTimeout(contentTimer);
+  removedSoon ||= removed;
   contentTimer = setTimeout(() => {
-    if (path === sidebar.pathFromUrl(location.pathname)) refreshContent(path);
+    const gone = removedSoon;
+    removedSoon = false;
+    if (path !== sidebar.pathFromUrl(location.pathname)) return;
+    if (gone) refreshOrFollow(path);
+    else refreshContent(path);
   }, 50);
+}
+
+/** On macOS, a rename comes as a removal and a creation. */
+const pairing = new moves.Moves((path) => exists(view.rawUrl(path)));
+
+const shownFollower: moves.Follower = {
+  path: () => sidebar.pathFromUrl(location.pathname),
+  follow: showMoved,
+};
+
+const editorFollower: moves.Follower = {
+  path: editedPath,
+  follow: (from, to) => {
+    moveEditor(from, to);
+    checkDiskSoon();
+  },
+};
+
+/** After a removal of the open file: if it is gone, and one new file holds
+ * the text on screen, the view follows it there, as after a rename. */
+async function refreshOrFollow(path: string) {
+  const source = view.shownPath() === path ? view.shownFile()?.source : null;
+  // A file with no source is an image, or too large to compare.
+  if (typeof source !== "string" || (await exists(view.rawUrl(path)))) {
+    refreshContent(path);
+    return;
+  }
+  const followed = await pairing.gone(shownFollower, path, (found) => found.content === source);
+  if (!followed && path === sidebar.pathFromUrl(location.pathname)) refreshContent(path);
 }
 
 let diskTimer: ReturnType<typeof setTimeout> | undefined;
@@ -339,11 +380,21 @@ async function follow(moved: string) {
     refreshContent(current);
     return;
   }
+  showMoved(current, moved);
+}
+
+/** The view shows `to`, where its file `from` moved. */
+function showMoved(from: string, to: string) {
   // The old address names nothing now: replace it rather than add to Back.
-  history.replaceState(null, "", sidebar.viewUrl(moved) + location.hash);
-  view.renameShown(moved);
-  sidebar.setCurrent(moved);
-  refreshContent(moved);
+  history.replaceState(null, "", sidebar.viewUrl(to) + location.hash);
+  // Not shown when it went before the move was found: the view shows "Not
+  // found".
+  if (view.shownPath() === from) view.renameShown(to);
+  else view.renameSeen(from, to);
+  sidebar.setCurrent(to);
+  changes.opened(to);
+  changesStatus.update(changes.paths);
+  refreshContent(to);
 }
 
 /** Keeps the file of the editor after a rename, as `follow` does for the
@@ -353,20 +404,25 @@ async function followEditor(from: string, to: string) {
   // at once, possibly in the next batch: the editor stays on the file.
   const stayed = await exists(view.rawUrl(from));
   if (editedPath() !== from) return;
-  if (!stayed) {
-    // While the discard dialog of a Back is open, the address already
-    // names the next page.
-    const { path, editing } = route();
-    if (editing && path === from) {
-      history.replaceState(null, "", editUrl(to) + location.hash);
-      sidebar.setCurrent(to);
-      // Closing would go back to the view of the old name.
-      editingFromView = false;
-    }
-    view.renameSeen(from, to);
-    editor?.rename(to);
-  }
+  if (!stayed) moveEditor(from, to);
   checkDiskSoon();
+}
+
+/** The editor follows its file from `from` to `to`. */
+function moveEditor(from: string, to: string) {
+  // While the discard dialog of a Back is open, the address already names
+  // the next page.
+  const { path, editing } = route();
+  if (editing && path === from) {
+    history.replaceState(null, "", editUrl(to) + location.hash);
+    sidebar.setCurrent(to);
+    changes.opened(to);
+    changesStatus.update(changes.paths);
+    // Closing would go back to the view of the old name.
+    editingFromView = false;
+  }
+  view.renameSeen(from, to);
+  editor?.rename(to);
 }
 
 function onEvent(event: live.LiveEvent) {
@@ -381,6 +437,7 @@ function onEvent(event: live.LiveEvent) {
     return;
   }
   if (reaction.tree) refreshTree();
+  pairing.take(event);
   view.refreshImages(content);
   const edited = editedPath();
   const editedTo = edited === null ? null : live.movedTo(event, edited);
@@ -391,7 +448,7 @@ function onEvent(event: live.LiveEvent) {
   if (edited !== null && editedTo !== null) followEditor(edited, editedTo);
   else if (checked !== null && live.concerns(event, checked)) checkDiskSoon();
   if (reaction.followTo) follow(reaction.followTo);
-  else if (reaction.refresh && current) refreshContentSoon(current);
+  else if (reaction.refresh && current) refreshContentSoon(current, event.type === "removed");
 }
 
 function go(url: string) {

@@ -19,9 +19,8 @@ coding agent.
 changed block, and the status bar lists another file that changed. Then diff
 mode shows the text that you last saw.](docs/demo.gif)
 
-0.2.3 is an early release. I have used it on Linux only. On macOS, live
-updates have [a known issue](#known-issues). The tests pass on macOS too,
-except one that needs a Linux feature. mdame does not run on Windows.
+0.2.3 is an early release. I have used it on Linux only. The tests pass on
+macOS too, except one that needs a Linux feature. mdame does not run on Windows.
 
 ## Install
 
@@ -246,11 +245,6 @@ closes the editor, and Esc goes back to normal mode.
 The editor underlines spelling mistakes, with your browser's dictionary. View
 options turns this off. If your browser checks spelling online, as Chrome does
 with Enhanced spell check, it sends the text that you edit to its vendor.
-
-## Known issues
-
-- On macOS, if a program renames the file on screen, the tab does not follow
-  it. Open the new name from the tree.
 
 ## Design, tests and reviews
 

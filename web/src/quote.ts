@@ -23,6 +23,27 @@ export function lineAt(
   return start;
 }
 
+/** A child node of an element with a `data-sourcepos`: a block, such as
+ * a nested list, or inline content, such as text or a link. */
+export interface Child {
+  block: boolean;
+  text: string;
+}
+
+/**
+ * How the line breaks before a point count in an element that holds
+ * blocks, given its child nodes and the index of the one that holds the
+ * point. comrak renders a tight list item with no `<p>`, so the text of
+ * the item sits in the item, before its first block: there, a line break
+ * is one of the source. In a gap between blocks, it is not.
+ */
+export function kindInBlock(children: Child[], at: number): "inline" | "block" {
+  const first = children.findIndex((child) => child.block);
+  if (first === -1) return "inline";
+  const lead = children.slice(0, first);
+  return at < first && lead.some((child) => child.text.trim() !== "") ? "inline" : "block";
+}
+
 /**
  * Whether the code block at `sourcepos` in `source` starts with a fence.
  * In a blockquote or a list item, its first line starts with their marks,
@@ -80,6 +101,20 @@ function leaf(node: Node, offset: number, atEnd: boolean): [Node, number] {
   return [node, offset];
 }
 
+function childrenOf(element: Element): Child[] {
+  return [...element.childNodes].map((child) => ({
+    block: child instanceof Element && (child.matches(BLOCK_CHILD) || child.querySelector(BLOCK_CHILD) !== null),
+    text: child.textContent ?? "",
+  }));
+}
+
+/** The index of the child node of `element` that holds `node`. */
+function childIndex(element: Element, node: Node): number {
+  let child: Node | null = node;
+  while (child && child.parentNode !== element) child = child.parentNode;
+  return child ? [...element.childNodes].indexOf(child as ChildNode) : -1;
+}
+
 /** The line of the source at a point of the selection, or null outside
  * the rendered markdown. A point at the start of a block, at the end of
  * the selection, stands for the line before it. */
@@ -101,8 +136,8 @@ function pointLine(
   if (atEnd && text === "") return block.start - 1;
   const newlines = text.split("\n").length - 1;
   const code = element.matches("pre");
-  const inline = !code && (element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD));
-  const kind = code ? "code" : inline ? "inline" : "block";
+  const inline = element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD);
+  const kind = code ? "code" : inline ? "inline" : kindInBlock(childrenOf(element), childIndex(element, node));
   const fenced = code && startsWithFence(source, element.dataset.sourcepos!);
   return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
 }

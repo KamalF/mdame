@@ -82,7 +82,7 @@ function showStatus(state: State) {
       () => openHelp(state.version, readOnly),
       hint("Keyboard shortcuts", "help"),
     ),
-    theme.themeButton(state.themes),
+    theme.themeButton(state.themes, state.read_only),
   );
 }
 

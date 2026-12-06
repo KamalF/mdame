@@ -104,9 +104,15 @@ export const tab: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-/** The editor's own keys. The shortcut help lists each one. */
+/** The scope of the keys that the editor runs before any other handler
+ * of a key press: vim mode takes each key before the keymaps. */
+export const FIRST = "mdame-first";
+
+/** The editor's own keys. The shortcut help lists each one. Ctrl+B and
+ * Ctrl+I keep their meaning over vim's, and over "select the enclosing
+ * syntax" of basicSetup's Mod-i. */
 export const formatKeys: KeyBinding[] = [
-  { key: "Mod-b", run: toggleMarker("**") },
-  { key: "Mod-i", run: toggleMarker("*") },
+  { key: "Mod-b", run: toggleMarker("**"), scope: FIRST },
+  { key: "Mod-i", run: toggleMarker("*"), scope: FIRST },
   { key: "Tab", run: tab, shift: indentLess },
 ];

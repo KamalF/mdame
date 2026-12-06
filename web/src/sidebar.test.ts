@@ -8,6 +8,7 @@ import {
   files,
   FILTER_LIMIT,
   filterFiles,
+  folderOf,
   pathFromUrl,
   ROW_HEIGHT,
   rowsInView,
@@ -94,6 +95,12 @@ test("rowsInView covers the view and 10 rows past each edge, within the list", (
   // The header is in view: the list starts below the top of the view.
   expect(rowsInView(-40, 10 * ROW_HEIGHT, 1000)).toEqual([0, 19]);
   expect(rowsInView(0, 10 * ROW_HEIGHT, 0)).toEqual([0, 0]);
+});
+
+test("folderOf gives the folder that holds a path", () => {
+  expect(folderOf("docs/api/a.md")).toBe("docs/api");
+  expect(folderOf("a.md")).toBe("");
+  expect(folderOf("")).toBe("");
 });
 
 test("ancestors gives the folders to open for a path", () => {

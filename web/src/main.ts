@@ -452,6 +452,9 @@ async function showWorkspace(state: State) {
     },
     h: toggleRevisions,
     r: toggleRevisions,
+    n: () => {
+      if (!readOnly) newFile(sidebar.focusedFolder() ?? sidebar.folderOf(route().path ?? ""));
+    },
     s: search,
     "?": () => openHelp(state.version, readOnly),
   });

@@ -198,6 +198,21 @@ function rowKey({ kind, path }: Pick<TreeNode, "kind" | "path">): string {
   return `${kind}:${path}`;
 }
 
+/** The folder that holds `path`, "" for the workspace folder. */
+export function folderOf(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+}
+
+/** The folder of the row that has the focus, or the row itself if it is a
+ * folder. Null when no row has the focus. */
+export function focusedFolder(): string | null {
+  const line = document.activeElement?.closest<HTMLElement>(".mdame-tree-line");
+  const path = line?.dataset.path;
+  if (path === undefined) return null;
+  const isFolder = line!.querySelector(".mdame-tree-row")!.hasAttribute("aria-expanded");
+  return isFolder ? path : folderOf(path);
+}
+
 export function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }

@@ -1,0 +1,96 @@
+import { blockOf } from "./changes.ts";
+
+/** Elements whose text holds only inline content: a line break in their
+ * text is a line break of the source. */
+const INLINE_TEXT = "p, h1, h2, h3, h4, h5, h6, td, th";
+const BLOCK_CHILD = "p, ul, ol, pre, blockquote, table, div, section, details, hr";
+
+/**
+ * The line of the source at a point in a block that starts at line
+ * `start`, with `newlines` line breaks in its text before the point. `kind`
+ * says whether those line breaks are those of the source: in a code block
+ * they are, after the fence line, if any; in a block that holds other
+ * blocks, they are only the gaps between them.
+ */
+export function lineAt(
+  start: number,
+  newlines: number,
+  kind: "inline" | "code" | "block",
+  fenced: boolean,
+): number {
+  if (kind === "inline") return start + newlines;
+  if (kind === "code") return start + newlines + (fenced ? 1 : 0);
+  return start;
+}
+
+/**
+ * The text to paste into an agent: `path:from-to`, then the lines as a
+ * markdown quote. Blank lines at either end are left out. Null if no line
+ * is left.
+ */
+export function quoteText(path: string, source: string, from: number, to: number): string | null {
+  const lines = source.split("\n");
+  let first = Math.max(from, 1);
+  let last = Math.min(to, lines.length);
+  while (first <= last && lines[first - 1]!.trim() === "") first++;
+  while (last >= first && lines[last - 1]!.trim() === "") last--;
+  if (first > last) return null;
+  const quoted = lines.slice(first - 1, last).map((line) => (line ? `> ${line}` : ">"));
+  const range = first === last ? `${first}` : `${first}-${last}`;
+  // The blank line ends the quote, so the comment typed after it is not
+  // part of it.
+  return `${path}:${range}\n${quoted.join("\n")}\n\n`;
+}
+
+/** The deepest node at a point given as an element and a child index:
+ * a triple click ends its selection so, at the start of the next block. */
+function leaf(node: Node, offset: number, atEnd: boolean): [Node, number] {
+  while (node instanceof Element && node.childNodes.length > 0) {
+    if (atEnd && offset === 0) break;
+    const index = atEnd ? offset - 1 : Math.min(offset, node.childNodes.length - 1);
+    const child = node.childNodes[index]!;
+    const past = atEnd || offset >= node.childNodes.length;
+    node = child;
+    offset = past ? (child instanceof Element ? child.childNodes.length : child.textContent!.length) : 0;
+  }
+  return [node, offset];
+}
+
+/** The line of the source at a point of the selection, or null outside
+ * the rendered markdown. A point at the start of a block, at the end of
+ * the selection, stands for the line before it. */
+function pointLine(
+  article: HTMLElement,
+  [node, offset]: [Node, number],
+  source: string,
+  atEnd: boolean,
+): number | null {
+  const start = node instanceof Element ? node : node.parentElement;
+  const element = start?.closest<HTMLElement>("[data-sourcepos]");
+  if (!element || !article.contains(element)) return null;
+  const block = blockOf(element.dataset.sourcepos!);
+  if (!block) return null;
+  const before = document.createRange();
+  before.setStart(element, 0);
+  before.setEnd(node, offset);
+  const text = before.toString();
+  if (atEnd && text === "") return block.start - 1;
+  const newlines = text.split("\n").length - 1;
+  const code = element.matches("pre");
+  const inline = !code && (element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD));
+  const kind = code ? "code" : inline ? "inline" : "block";
+  const fenced = /^\s*(```|~~~)/.test(source.split("\n")[block.start - 1] ?? "");
+  return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
+}
+
+/** The quote of the lines that the selection in `article` covers, or null
+ * if it covers no line of the source. */
+export function selectionQuote(article: HTMLElement, path: string, source: string): string | null {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  const from = pointLine(article, leaf(range.startContainer, range.startOffset, false), source, false);
+  const to = pointLine(article, leaf(range.endContainer, range.endOffset, true), source, true);
+  if (from === null || to === null) return null;
+  return quoteText(path, source, from, Math.max(from, to));
+}

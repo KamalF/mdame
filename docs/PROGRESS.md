@@ -1381,6 +1381,7 @@ Results, by item:
 
 - 1, read-only mode: `--read-only` refuses each request that writes with 403, after the guard and before the body is read. `POST /api/render` still answers, since it writes nothing. `/api/file` gives `editable: false`, so the existing checks of the page hide the editor. The page also hides the new-file buttons, shows the view for an `/edit/` address, and lists no key of the editor in the shortcut help. `tests/read_only.rs` covers the four routes that write, the routes that read, and the state.
 - 2, new file with `n`: the dialog starts in the folder of the focused row of the tree, or the row itself if it is a folder. With no focused row, it starts in the folder of the open file. A read-only mdame ignores `n`.
+- 3, copy as quote: `q` copies `path:from-to`, then the lines as a quote. `quote.ts` finds the line of each end of the selection. Checked in headless Chromium, through the harness in `target/review/m15`: a selection across a soft line break, in one line, after front matter, a triple click on a paragraph, two list items, two lines of a highlighted code block, and `q` with no selection.
 
 ## Next
 

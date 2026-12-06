@@ -15,7 +15,7 @@ export function copyButton(options: CopyOptions): HTMLButtonElement {
  * for a moment. */
 export async function copy(button: HTMLElement, { label, iconName, text }: CopyOptions) {
   try {
-    await write(text());
+    await writeClipboard(text());
     button.replaceChildren(icon("check"));
   } catch {
     button.replaceChildren(icon("cross"));
@@ -32,7 +32,7 @@ export async function copy(button: HTMLElement, { label, iconName, text }: CopyO
 
 /** Safari refuses a write that starts after the click's turn, such as one
  * after a fetch. A `ClipboardItem` takes the promise during that turn. */
-async function write(text: string | Promise<string>) {
+export async function writeClipboard(text: string | Promise<string>) {
   if (typeof text === "string" || typeof ClipboardItem === "undefined") {
     await navigator.clipboard.writeText(await text);
     return;

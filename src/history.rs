@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cap_std::fs::{Dir, DirBuilder, DirBuilderExt, File, OpenOptions, OpenOptionsExt};
 use serde::Serialize;
 
-use crate::workspace::OWN_DIR;
+use crate::workspace::{OWN_DIR, open_regular};
 
 /// Creates the folder if it is missing.
 pub fn root(workspace: &Dir) -> io::Result<Dir> {
@@ -168,10 +168,12 @@ pub fn open(history: &Dir, path: &Path, id: &str) -> io::Result<File> {
         return Err(no_revision());
     }
     let snapshot = path.join(id);
-    // The type is checked before the open: opening a FIFO blocks until a
-    // writer comes. mdame makes no link either.
+    // mdame makes no link, and no FIFO.
     match history.symlink_metadata(&snapshot) {
-        Ok(metadata) if metadata.is_file() => history.open(&snapshot),
+        Ok(metadata) if metadata.is_file() => {
+            let (file, _) = open_regular(history, &snapshot, OpenOptions::new().read(true))?;
+            Ok(file)
+        }
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Err(no_revision()),
     }

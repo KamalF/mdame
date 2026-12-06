@@ -4,7 +4,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, File, Metadata, OpenOptions, OpenOptionsExt};
+use rustix::fs::OFlags;
 
 use crate::watch::Watcher;
 
@@ -40,6 +41,25 @@ fn path_of(handle: BorrowedFd) -> io::Result<PathBuf> {
 
         std::fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd()))
     }
+}
+
+/// Opens the regular file at `path` through `dir`. A FIFO swapped in
+/// after a check of the path would make a plain open wait for a writer,
+/// maybe for ever: the open passes `O_NONBLOCK`, which a regular file
+/// ignores, and the type of the open file is checked before any read.
+pub fn open_regular(
+    dir: &Dir,
+    path: impl AsRef<Path>,
+    options: &OpenOptions,
+) -> io::Result<(File, Metadata)> {
+    let mut options = options.clone();
+    options.custom_flags(OFlags::NONBLOCK.bits() as i32);
+    let file = dir.open_with(path, &options)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(ErrorKind::NotFound, "not a file"));
+    }
+    Ok((file, metadata))
 }
 
 /// Whether a folder is `.git` or `.mdame`, at any depth: the tree never

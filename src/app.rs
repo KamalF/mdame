@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 use crate::config::{self, Config};
 use crate::error::io_message;
 use crate::handoff;
-use crate::serve::{self, HEADER_TIMEOUT};
+use crate::serve::{self, LIMITS};
 use crate::server;
 use crate::watch::{self, EVENT_CAPACITY, Event};
 use crate::workspace::Workspace;
@@ -193,7 +193,7 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         tracing::info!("no display: open the URL above in a browser");
     }
-    serve::serve(listener, server::router(state), HEADER_TIMEOUT).await;
+    serve::serve(listener, server::router(state), LIMITS).await;
     Ok(())
 }
 

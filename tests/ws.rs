@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use mdame::app::AppState;
-use mdame::serve::HEADER_TIMEOUT;
+use mdame::serve::{LIMITS, Limits};
 use mdame::watch::Event;
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -17,11 +17,11 @@ type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The `Arc` lets the test send events.
 async fn served(state: AppState) -> (Arc<AppState>, String) {
-    served_with(state, HEADER_TIMEOUT).await
+    served_with(state, LIMITS).await
 }
 
-async fn served_with(state: AppState, header_timeout: Duration) -> (Arc<AppState>, String) {
-    let (state, addr) = common::served(state, header_timeout).await;
+async fn served_with(state: AppState, limits: Limits) -> (Arc<AppState>, String) {
+    let (state, addr) = common::served(state, limits).await;
     (state, format!("ws://{addr}/ws"))
 }
 
@@ -83,12 +83,59 @@ async fn a_new_token_closes_the_sockets_of_the_old_one() {
 #[tokio::test]
 async fn the_header_timeout_does_not_close_a_socket() {
     let header_timeout = Duration::from_millis(100);
-    let (state, url) = served_with(common::local(), header_timeout).await;
+    let limits = Limits {
+        header: header_timeout,
+        ..LIMITS
+    };
+    let (state, url) = served_with(common::local(), limits).await;
     let mut client = connect(&url).await;
 
     tokio::time::sleep(4 * header_timeout).await;
     state.events.send(Event::Resync).unwrap();
     assert_eq!(next_text(&mut client).await, r#"{"type":"resync"}"#);
+}
+
+/// The write limit closes only a tab that reads nothing.
+#[tokio::test]
+async fn the_write_limit_does_not_close_a_socket_that_reads() {
+    let write = Duration::from_millis(100);
+    let limits = Limits { write, ..LIMITS };
+    let (state, url) = served_with(common::local(), limits).await;
+    let mut client = connect(&url).await;
+
+    for _ in 0..3 {
+        tokio::time::sleep(4 * write).await;
+        state.events.send(Event::Resync).unwrap();
+        assert_eq!(next_text(&mut client).await, r#"{"type":"resync"}"#);
+    }
+}
+
+/// A tab that reads nothing, such as one of a stopped browser, must not
+/// hold its socket and its task for good.
+#[tokio::test]
+async fn a_socket_that_reads_nothing_is_closed() {
+    let write = Duration::from_millis(100);
+    let limits = Limits { write, ..LIMITS };
+    let (state, url) = served_with(common::local(), limits).await;
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(1).unwrap();
+    let stream = socket.connect(state.addr).await.unwrap();
+    let client = tokio_tungstenite::client_async(url, stream).await.unwrap();
+
+    let changed = Event::Changed {
+        path: "a".repeat(1000),
+    };
+    let closed = timeout(Duration::from_secs(2), async {
+        while state.events.receiver_count() > 0 {
+            for _ in 0..50 {
+                let _ = state.events.send(changed.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    closed.expect("the server closes the socket within 2 s");
+    drop(client);
 }
 
 #[tokio::test]

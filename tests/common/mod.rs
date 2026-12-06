@@ -4,7 +4,6 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -13,7 +12,7 @@ use axum::response::Response;
 use mdame::{
     app::{Access, AppState, open_workspace},
     config::Config,
-    serve::serve,
+    serve::{Limits, serve},
     server::router,
     watch::{EVENT_CAPACITY, Event},
     workspace::{Workspace, is_hidden},
@@ -116,11 +115,11 @@ pub fn mkfifo(path: &Path) {
 
 /// Serves `state` on a free port of loopback. The `Arc` lets a test
 /// change the state or send events.
-pub async fn served(state: AppState, header_timeout: Duration) -> (Arc<AppState>, SocketAddr) {
+pub async fn served(state: AppState, limits: Limits) -> (Arc<AppState>, SocketAddr) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let state = Arc::new(AppState { addr, ..state });
-    tokio::spawn(serve(listener, router(state.clone()), header_timeout));
+    tokio::spawn(serve(listener, router(state.clone()), limits));
     (state, addr)
 }
 

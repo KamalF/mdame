@@ -23,6 +23,18 @@ export function lineAt(
   return start;
 }
 
+/**
+ * Whether the code block at `sourcepos` in `source` starts with a fence.
+ * In a blockquote or a list item, its first line starts with their marks,
+ * such as `> ` or `- `: the fence starts at the column of `sourcepos`.
+ */
+export function startsWithFence(source: string, sourcepos: string): boolean {
+  const match = /^(\d+):(\d+)-/.exec(sourcepos);
+  if (!match) return false;
+  const line = source.split("\n")[Number(match[1]) - 1] ?? "";
+  return /^\s*(```|~~~)/.test(line.slice(Number(match[2]) - 1));
+}
+
 /** A quote, and the lines that it covers, such as `3-4` or `3`. */
 export interface Quote {
   text: string;
@@ -91,7 +103,7 @@ function pointLine(
   const code = element.matches("pre");
   const inline = !code && (element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD));
   const kind = code ? "code" : inline ? "inline" : "block";
-  const fenced = code && /^\s*(```|~~~)/.test(source.split("\n")[block.start - 1] ?? "");
+  const fenced = code && startsWithFence(source, element.dataset.sourcepos!);
   return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
 }
 

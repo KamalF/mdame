@@ -1,0 +1,1 @@
+import{et,Ao,Lo,Io,Gs}from"./main-x97pfj7k.js";import"./main-zqbq9gjq.js";import"./main-0c7ftjr9.js";import"./main-s1327fyy.js";export{Gs as javascript,et as javascriptLanguage,Lo as jsxLanguage,Io as tsxLanguage,Ao as typescriptLanguage};

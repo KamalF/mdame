@@ -17,6 +17,7 @@ import { type Queue, serial } from "./serial.ts";
 import { spellcheck } from "./spellcheck.ts";
 import { setupSplit } from "./split.ts";
 import { load, store } from "./storage.ts";
+import { setVimCommands, vimMode, vimOn } from "./vim.ts";
 import { editorClosed, lastSeen, message } from "./view.ts";
 
 /** What `/api/source` answers, with its `ETag` as the version. */
@@ -180,6 +181,7 @@ export async function mount(
   const view = new EditorView({
     doc: source.content,
     extensions: [
+      vimMode(),
       // High precedence: basicSetup binds Mod-i to "select the enclosing syntax".
       Prec.high(keymap.of(formatKeys)),
       look,
@@ -416,6 +418,31 @@ export function isDirty(): boolean {
  * mixed line breaks. */
 export function save() {
   if (open && isDirty()) write(open);
+}
+
+let closer: () => void = () => {};
+
+/** `:q` and `:wq` of vim mode close the editor through `close`. */
+export function onClose(close: () => void) {
+  closer = close;
+}
+
+setVimCommands({
+  save,
+  close: () => closer(),
+  // Closes after the save: if it fails, the edits are unsaved, and the
+  // close asks first.
+  saveAndClose: () => {
+    if (!open) return;
+    save();
+    open.queue("close", async () => closer());
+  },
+});
+
+/** In vim mode, Esc in the editor goes back to normal mode: it does not
+ * close the editor. */
+export function ownsEscape(): boolean {
+  return vimOn() && !!open?.view.hasFocus;
 }
 
 /** If a write is asked for during another one, it runs next. A dropped

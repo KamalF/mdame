@@ -43,8 +43,9 @@ export function label(theme: string): string {
 
 /** The View options button of the status bar: its menu holds the theme,
  * with the user `themes`, the font and the width of the content, the
- * outline, the spellcheck and vim mode. */
-export function themeButton(themes: readonly string[]): HTMLElement {
+ * outline, the spellcheck and vim mode. The last two act on the editor
+ * only, which a `readOnly` mdame never opens. */
+export function themeButton(themes: readonly string[], readOnly: boolean): HTMLElement {
   // As the menu's invoker, the button is outside its light dismiss: a click
   // on it closes the open menu rather than opening it again.
   const button = iconButton("View options", "palette", () => {});
@@ -108,8 +109,12 @@ export function themeButton(themes: readonly string[]): HTMLElement {
       ),
       heading("Show"),
       item("Outline", outlineOn(), () => chooseOutline(!outlineOn())),
-      item("Spellcheck", spellcheckOn(), () => chooseSpellcheck(!spellcheckOn())),
-      item("Vim keys", vimOn(), () => chooseVim(!vimOn())),
+      ...(readOnly
+        ? []
+        : [
+            item("Spellcheck", spellcheckOn(), () => chooseSpellcheck(!spellcheckOn())),
+            item("Vim keys", vimOn(), () => chooseVim(!vimOn())),
+          ]),
     );
   }
 

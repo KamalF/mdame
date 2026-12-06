@@ -3,12 +3,12 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { Compartment, type Extension, Prec, Text } from "@codemirror/state";
-import { keymap, type Panel, showPanel } from "@codemirror/view";
+import { keymap, type Panel, runScopeHandlers, showPanel } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { basicSetup, EditorView } from "codemirror";
 import { type ApiError, etagOf, fetchSource, isHeld, send, type Source } from "./api.ts";
 import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
-import { formatKeys } from "./format.ts";
+import { FIRST, formatKeys } from "./format.ts";
 import { pasteImages } from "./paste.ts";
 import * as preview from "./preview.ts";
 import * as revisions from "./revisions.ts";
@@ -175,8 +175,10 @@ export async function mount(
     doc: source.content,
     extensions: [
       vimMode(),
-      // High precedence: basicSetup binds Mod-i to "select the enclosing syntax".
-      Prec.high(keymap.of(formatKeys)),
+      keymap.of(formatKeys),
+      Prec.highest(
+        EditorView.domEventHandlers({ keydown: (event, view) => runScopeHandlers(view, event, FIRST) }),
+      ),
       look,
       notice.of([]),
       revisions.diffMode.of([]),

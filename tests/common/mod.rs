@@ -1,8 +1,10 @@
 #![allow(dead_code)] // Each test crate uses a part of these helpers.
 
 use std::fs;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -11,11 +13,13 @@ use axum::response::Response;
 use mdame::{
     app::{Access, AppState, open_workspace},
     config::Config,
+    serve::serve,
     server::router,
     watch::{EVENT_CAPACITY, Event},
     workspace::{Workspace, is_hidden},
 };
 use serde_json::Value;
+use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tower::ServiceExt;
 
@@ -104,6 +108,21 @@ pub fn local() -> AppState {
 pub const HOST: (&str, &str) = ("host", "127.0.0.1:4891");
 
 pub const JSON: (&str, &str) = ("content-type", "application/json");
+
+pub fn mkfifo(path: &Path) {
+    let made = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// Serves `state` on a free port of loopback. The `Arc` lets a test
+/// change the state or send events.
+pub async fn served(state: AppState, header_timeout: Duration) -> (Arc<AppState>, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = Arc::new(AppState { addr, ..state });
+    tokio::spawn(serve(listener, router(state.clone()), header_timeout));
+    (state, addr)
+}
 
 pub fn etag(content: &[u8]) -> String {
     format!("\"{}\"", mdame::document::version(content))

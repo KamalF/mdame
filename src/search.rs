@@ -47,7 +47,7 @@ pub struct Line {
 /// counts only if `phrase` has an uppercase letter, as in `rg -S`.
 pub fn search(workspace: &Workspace, phrase: &str) -> Results {
     let mut files = Vec::new();
-    collect(tree::build(workspace), &mut files);
+    collect(tree::build(workspace).root, &mut files);
     files.sort_by(|a, b| {
         b.modified
             .cmp(&a.modified)

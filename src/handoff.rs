@@ -21,7 +21,7 @@ use tokio::time::timeout;
 use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, new_token};
 use crate::config;
 use crate::error::io_message;
-use crate::workspace::is_git_or_mdame;
+use crate::workspace::in_git_or_mdame;
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
 /// at most, and 24 KiB once escaped in JSON.
@@ -91,15 +91,10 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
 fn show(url: &str, path: &Path, no_open: bool) {
     let mut out = io::stdout();
     let display = app::can_show_browser();
-    if !no_open && display {
-        match open::that_detached(url) {
-            Ok(()) => {
-                let (origin, path) = (origin(url), path.display());
-                let _ = writeln!(out, "mdame on {origin} opened {path}");
-                return;
-            }
-            Err(error) => tracing::warn!("could not open the browser: {error}"),
-        }
+    if !no_open && display && app::open_browser(url) {
+        let (origin, path) = (origin(url), path.display());
+        let _ = writeln!(out, "mdame on {origin} opened {path}");
+        return;
     }
     let _ = writeln!(out, "mdame on {url}");
     if !no_open && !display {
@@ -176,12 +171,10 @@ fn fits(socket: &Path) -> bool {
 pub async fn ask(socket: &Path, path: &str) -> io::Result<Reply> {
     timeout(CLIENT_WAIT, async {
         let mut stream = UnixStream::connect(socket).await?;
-        let mut line = serde_json::to_vec(&Request { path: path.into() })?;
-        line.push(b'\n');
-        stream.write_all(&line).await?;
-        let line = read_line(&mut stream)
-            .await?
-            .map_err(|reason| io::Error::new(ErrorKind::InvalidData, reason))?;
+        stream
+            .write_all(&json_line(&Request { path: path.into() }))
+            .await?;
+        let line = read_line(&mut stream).await?;
         Ok(serde_json::from_slice(&line)?)
     })
     .await?
@@ -208,9 +201,10 @@ fn bind(dir: &Path, socket: &Path) -> io::Result<UnixListener> {
     config::private_folder(dir)?;
     // The bind of the TCP port proves that no other mdame holds that port:
     // a file of the same name is stale.
-    match fs::remove_file(socket) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {}
+    if let Err(error) = fs::remove_file(socket)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return Err(error);
     }
     UnixListener::bind(socket)
 }
@@ -232,19 +226,24 @@ async fn accept(listener: UnixListener, app: Arc<AppState>) {
 
 async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
     let reply = match timeout(SERVER_WAIT, read_line(&mut stream)).await {
-        Ok(Ok(Ok(line))) => reply(&app, &line).await,
-        Ok(Ok(Err(reason))) => Reply::Refused(reason),
+        Ok(Ok(line)) => reply(&app, &line).await,
         Ok(Err(error)) => Reply::Refused(io_message(&error)),
-        Err(_) => Reply::Refused("no request within 2 s".into()),
+        Err(_) => Reply::Refused(format!("no request within {} s", SERVER_WAIT.as_secs())),
     };
-    let mut line = serde_json::to_vec(&reply).expect("a reply is strings");
-    line.push(b'\n');
     // A client that went away needs no answer.
-    let _ = timeout(SERVER_WAIT, stream.write_all(&line)).await;
+    let _ = timeout(SERVER_WAIT, stream.write_all(&json_line(&reply))).await;
 }
 
-/// One line, up to `LINE_LIMIT` bytes, or the reason to refuse it.
-async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Result<Vec<u8>, String>> {
+/// `value` as one line of JSON.
+fn json_line(value: &impl Serialize) -> Vec<u8> {
+    let mut line = serde_json::to_vec(value).expect("a request or a reply is strings");
+    line.push(b'\n');
+    line
+}
+
+/// One line, up to `LINE_LIMIT` bytes. A longer line is an error that
+/// says so.
+async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     let limit = LINE_LIMIT as u64 + 1;
     BufReader::new(read.take(limit))
@@ -252,9 +251,10 @@ async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Result<Vec<u8>, S
         .await?;
     if line.len() > LINE_LIMIT {
         let kib = LINE_LIMIT / 1024;
-        return Ok(Err(format!("the line is over {kib} KiB")));
+        let reason = format!("the line is over {kib} KiB");
+        return Err(io::Error::new(ErrorKind::InvalidData, reason));
     }
-    Ok(Ok(line))
+    Ok(line)
 }
 
 async fn reply(app: &AppState, line: &[u8]) -> Reply {
@@ -277,12 +277,11 @@ async fn reply(app: &AppState, line: &[u8]) -> Reply {
         // An unused code past its life lets nothing in. Without this, each
         // handoff would add a code for good.
         let codes = &mut access.open_codes;
-        codes.retain(|code| code.used || code.made.elapsed() < code.life);
+        codes.retain(|code| code.used || code.is_live());
         codes.push(OpenCode::new(code.clone(), OPENED_CODE_LIFE));
     }
     tracing::info!("opened {shown} for another mdame command");
-    let addr = app::browser_addr(app.addr);
-    Reply::Url(format!("http://{addr}/{page}?c={code}"))
+    Reply::Url(app::code_url(app.addr, &page, &code))
 }
 
 /// The page that shows the path that a client asked for, and the name of
@@ -311,10 +310,7 @@ fn page(root: &Path, path: &Path, is_file: bool) -> Result<String, String> {
     if !is_file {
         return Err("not a file: a subfolder makes a workspace of its own".into());
     }
-    if relative
-        .components()
-        .any(|part| is_git_or_mdame(part.as_os_str()))
-    {
+    if in_git_or_mdame(relative) {
         return Err("mdame does not open a file in .git or .mdame".into());
     }
     let relative = relative.to_str().ok_or("the path is not UTF-8")?;

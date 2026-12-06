@@ -64,6 +64,8 @@ interface Open {
    * while a save writes it could reload the text from before the save. */
   queue: Queue;
   error: string | null;
+  /** Why a paste or a drop failed: the other errors win over it. */
+  pasteError: string | null;
 }
 
 /** A theme colour mixed into the background, so the selection below shows. */
@@ -133,7 +135,7 @@ function report() {
     modified: open.modified,
     // Undoing back to the saved text clears the dot.
     dirty: isDirty(),
-    error: open.error,
+    error: open.error ?? open.pasteError,
     preview: previewOn,
     revisions: revisions.isShown(),
   });
@@ -200,7 +202,7 @@ export async function mount(
         () => open?.path ?? path,
         (message) => {
           if (open?.view !== view) return;
-          open.error = message;
+          open.pasteError = message;
           report();
         },
       ),
@@ -251,6 +253,7 @@ export async function mount(
     lineBreak: lineBreakOf(source.content),
     queue: serial(reportError),
     error: null,
+    pasteError: null,
   };
   report();
   view.focus();
@@ -504,6 +507,7 @@ function write(current: Open) {
       current.gone = false;
       current.modified = saved.modified;
       current.error = null;
+      current.pasteError = null;
       if (open === current) {
         setNotice(current, null);
         revisions.refresh();

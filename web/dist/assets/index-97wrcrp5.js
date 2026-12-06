@@ -1,0 +1,1 @@
+import{et,Mo,No,Do,Ys}from"./main-94e320hg.js";import"./main-sqv7k4vp.js";import"./main-9rx84gdx.js";import"./main-mxnc4drv.js";export{Ys as javascript,et as javascriptLanguage,No as jsxLanguage,Do as tsxLanguage,Mo as typescriptLanguage};

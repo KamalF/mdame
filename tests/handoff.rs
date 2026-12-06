@@ -3,6 +3,7 @@ mod common;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::{StatusCode, header};
@@ -285,4 +286,68 @@ async fn only_a_url_on_the_port_of_the_socket_opens() {
         let found = handoff::find(dir.path(), dir.path()).await.unwrap();
         assert_eq!(found.as_deref(), opens.then_some(url), "{url}");
     }
+}
+
+/// With a umask of 002 or 000, an `instances` that others can enter would
+/// let them connect to a socket and ask it for a one-use code. mdame makes
+/// the folder 0700, and each socket 0600.
+#[tokio::test]
+async fn the_folder_of_the_sockets_and_each_socket_are_private() {
+    let dir = common::tempdir();
+    let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
+    let instances = dir.path().join("instances");
+    fs::create_dir(&instances).unwrap();
+    chmod(&instances, 0o755);
+    let socket = handoff::listen(dir.path(), state).unwrap();
+    let mode = |path: &Path| fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(&instances), 0o700);
+    assert_eq!(mode(&socket), 0o600);
+}
+
+/// A link on the way to the state folder, in a folder that the check does
+/// not cover, may lead the name of `instances` to another folder between
+/// the chmod and the check: the chmod must go to the real path that the
+/// check gave. Here the link flips between two state folders.
+#[tokio::test]
+async fn a_link_that_flips_leaves_no_socket_in_a_folder_that_others_can_enter() {
+    let dir = common::tempdir();
+    let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
+    let root = dir.path().canonicalize().unwrap();
+    let instances = ["one", "two"].map(|side| root.join(side).join("mdame/instances"));
+    for folder in &instances {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let link = root.join("link");
+    symlink(root.join("one"), &link).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flips = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            for side in ["two", "one"].iter().cycle() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let new = root.join("link.new");
+                let _ = fs::remove_file(&new);
+                symlink(root.join(side), &new).unwrap();
+                fs::rename(&new, root.join("link")).unwrap();
+            }
+        })
+    };
+    let mut open = 0;
+    for _ in 0..1000 {
+        for folder in &instances {
+            chmod(folder, 0o755);
+        }
+        if let Some(socket) = handoff::listen(&link.join("mdame"), state.clone()) {
+            let mode = fs::symlink_metadata(socket.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode();
+            open += usize::from(mode & 0o077 != 0);
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    flips.join().unwrap();
+    assert_eq!(open, 0);
 }

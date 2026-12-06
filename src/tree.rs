@@ -31,6 +31,10 @@ pub struct Node {
     pub modified: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
+    /// On the root only: why the walk refused the whole folder, as the
+    /// terminal says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// The viewable files of the workspace, by folder. Folders with no viewable
@@ -38,7 +42,7 @@ pub struct Node {
 pub fn build(workspace: &Workspace) -> Node {
     let root = &workspace.root;
     let hidden_root = is_hidden(root);
-    let found = walk(root, |entry| {
+    let walked = walk(root, |entry| {
         // Paths that are not UTF-8 could not be asked for again by the page.
         let relative = entry.path().strip_prefix(root).ok()?.to_str()?;
         Some((
@@ -46,12 +50,18 @@ pub fn build(workspace: &Workspace) -> Node {
             viewable_file(&workspace.dir, hidden_root, relative)?,
         ))
     });
+    let (found, refused) = match walked {
+        Ok(found) => (found, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
     let mut top = Folder::default();
     for (relative, file) in found {
         let parts: Vec<&str> = relative.split('/').collect();
         top.insert(&parts, file);
     }
-    top.into_node(String::new(), String::new())
+    let mut node = top.into_node(String::new(), String::new());
+    node.refused = refused;
+    node
 }
 
 /// On 15,000 folders, 4 threads walk in 0.19 s, and 12 in 0.12 s. But each
@@ -435,8 +445,12 @@ fn first_line(path: &Path) -> Result<Option<String>, &'static str> {
 /// out, and so does a folder with a bad ignore file. A folder comes before
 /// its entries: the walker visits it first, since a visit can skip a
 /// folder's entries (`WalkState::Skip`). The rest of the order changes from
-/// walk to walk.
-pub fn walk<T: Send>(root: &Path, keep: impl Fn(&DirEntry) -> Option<T> + Sync) -> Vec<T> {
+/// walk to walk. If a bad ignore file at or above the root refuses the
+/// whole folder, the error says which and why.
+pub fn walk<T: Send>(
+    root: &Path,
+    keep: impl Fn(&DirEntry) -> Option<T> + Sync,
+) -> Result<Vec<T>, String> {
     let _walking = WALKING.lock().unwrap_or_else(PoisonError::into_inner);
     let kept = Mutex::new(Vec::new());
     // A notes folder can have a .gitignore without being a git repository.
@@ -447,7 +461,7 @@ pub fn walk<T: Send>(root: &Path, keep: impl Fn(&DirEntry) -> Option<T> + Sync) 
     // it before any filter, even those whose rules it does not apply. Above
     // the real path of the root: a link may lead to it by now.
     let Ok(real) = root.canonicalize() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let in_repo = real.ancestors().any(|dir| dir.join(".git").exists());
     let read = AtomicU64::new(0);
@@ -456,8 +470,9 @@ pub fn walk<T: Send>(root: &Path, keep: impl Fn(&DirEntry) -> Option<T> + Sync) 
         .ancestors()
         .find_map(|folder| bad_ignore_file(folder, &read, &devices));
     if let Some((file, why)) = bad {
-        tracing::warn!("the tree is empty: {} {why}", file.display());
-        return Vec::new();
+        let refused = format!("{} {why}", file.display());
+        tracing::warn!("the tree is empty: {refused}");
+        return Err(refused);
     }
     WalkBuilder::new(root)
         // In a repository, true stops the parent scan at its root.
@@ -492,7 +507,7 @@ pub fn walk<T: Send>(root: &Path, keep: impl Fn(&DirEntry) -> Option<T> + Sync) 
                 WalkState::Continue
             })
         });
-    kept.into_inner().unwrap_or_else(PoisonError::into_inner)
+    Ok(kept.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// The family and modified time of a viewable file, or `None` for
@@ -561,6 +576,7 @@ impl Folder {
             family: Some(file.family),
             modified: file.modified,
             children: Vec::new(),
+            refused: None,
         });
         let children: Vec<Node> = folders.chain(files).collect();
         let modified = children
@@ -575,6 +591,7 @@ impl Folder {
             family: None,
             modified,
             children,
+            refused: None,
         }
     }
 }
@@ -901,7 +918,11 @@ mod tests {
         mkfifo(&parent.path().join(".ignore"));
         write(parent.path(), "notes/a.md", 1);
         let notes = parent.path().join("notes");
-        assert_eq!(tree_paths(&walk_within_seconds(&notes)), [""]);
+        let tree = walk_within_seconds(&notes);
+        assert_eq!(tree_paths(&tree), [""]);
+        let ignore = parent.path().canonicalize().unwrap().join(".ignore");
+        let expected = format!("{} is not a regular file", ignore.display());
+        assert_eq!(tree.refused, Some(expected));
 
         let outer = crate::workspace::tempdir();
         mkfifo(&outer.path().join(".gitignore"));
@@ -1013,7 +1034,7 @@ mod tests {
         }
         // The order changes from walk to walk.
         for _ in 0..20 {
-            let walked = super::walk(root.path(), |entry| Some(entry.path().to_owned()));
+            let walked = super::walk(root.path(), |entry| Some(entry.path().to_owned())).unwrap();
             assert_eq!(walked.len(), 1 + 4 + 16 + 16);
             for (i, path) in walked.iter().enumerate().skip(1) {
                 let parent = path.parent().unwrap();

@@ -439,8 +439,9 @@ export function forget(editing: string | null = null) {
   leaveFor(editing);
 }
 
-/** The page with no file chosen; `empty` when the workspace shows none. */
-export function showNothing(el: HTMLElement, empty: boolean) {
+/** The page with no file chosen; `empty` when the workspace shows none,
+ * maybe since a bad ignore file emptied the tree, as `refused` says. */
+export function showNothing(el: HTMLElement, empty: boolean, refused?: string) {
   forget();
   message(
     el,
@@ -448,6 +449,11 @@ export function showNothing(el: HTMLElement, empty: boolean) {
       ? "This folder has no file that mdame shows: markdown, text, JSON, YAML, TOML, GraphQL, CSV, Mermaid or images. Files that .gitignore hides are left out."
       : "Choose a file in the sidebar.",
   );
+  if (!empty || refused === undefined) return;
+  const reason = document.createElement("p");
+  reason.className = "mdame-placeholder";
+  reason.textContent = `mdame left out the whole folder, because ${refused}.`;
+  el.append(reason);
 }
 
 /** Scrolls to the heading or footnote that the URL's `#…` names, or to

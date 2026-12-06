@@ -238,7 +238,8 @@ impl Folders {
             let walked = tree::walk(&self.root, |entry| {
                 let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
                 Some((entry.path().to_owned(), is_folder))
-            });
+            })
+            .unwrap_or_default();
             // The walk refused the root, maybe for a moment, such as for a
             // lack of file descriptors. The root gets a watch: the next
             // change of a folder or an ignore file there walks again. The

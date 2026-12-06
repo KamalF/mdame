@@ -1,0 +1,200 @@
+//! The checks of a folder in the state folder, and of each folder above it,
+//! as OpenSSH's StrictModes checks the folders above `authorized_keys`.
+
+use std::fs::{self, Metadata};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use crate::error::io_message;
+
+/// Why another account could replace a folder in a folder above.
+#[derive(Debug, PartialEq)]
+enum Open {
+    Owner,
+    Writable,
+}
+
+/// The real path of the folder `name` in the state folder `state_dir`, once
+/// checked. `Ok(None)` if a folder is missing.
+///
+/// Each folder above the state folder, on its real path up to `/`, must
+/// pass `open_above`: otherwise another account could swap the state folder
+/// or a folder above it for a link to a folder of its own, between this
+/// check and the use of the path. The state folder and `name` must be
+/// folders of this account, not links, that no group or other account can
+/// write in: otherwise another account could put a file of its own in
+/// `name`. The caller uses the real path, which no link in a folder outside
+/// this check can change.
+pub fn private_real_path(state_dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let failed =
+        |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
+    let (Some(above), Some(state_name)) = (state_dir.parent(), state_dir.file_name()) else {
+        return Err(format!("{}: not a folder in a folder", state_dir.display()));
+    };
+    let above = match fs::canonicalize(above) {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(above, error)),
+    };
+    let uid = rustix::process::getuid().as_raw();
+    let outsider = outsider_uid();
+    for folder in above.ancestors() {
+        let metadata = fs::symlink_metadata(folder).map_err(|error| failed(folder, error))?;
+        if let Some(reason) = folder_above(folder, &metadata, uid, outsider) {
+            return Err(reason);
+        }
+    }
+    let state_dir = above.join(state_name);
+    let dir = state_dir.join(name);
+    for own in [&state_dir, &dir] {
+        match fs::symlink_metadata(own) {
+            Ok(metadata) => {
+                if let Some(reason) = own_folder(own, &metadata, uid) {
+                    return Err(reason);
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed(own, error)),
+        }
+    }
+    Ok(Some(dir))
+}
+
+/// Why another account could put a file of its own in `dir`, the state
+/// folder or a folder in it, if it could.
+fn own_folder(dir: &Path, metadata: &Metadata, uid: u32) -> Option<String> {
+    let shown = dir.display();
+    Some(if metadata.is_symlink() {
+        format!("{shown} is a link: make it a folder of yours")
+    } else if !metadata.is_dir() {
+        format!("{shown} is not a folder: make it a folder of yours")
+    } else if metadata.uid() != uid {
+        format!("{shown} belongs to another account: delete it, or set XDG_STATE_HOME")
+    } else if metadata.mode() & 0o022 != 0 {
+        format!("others can write in {shown}: run chmod 700 {shown}")
+    } else {
+        return None;
+    })
+}
+
+/// Why another account could replace a folder in `dir`, a folder above the
+/// state folder, if it could.
+fn folder_above(
+    dir: &Path,
+    metadata: &Metadata,
+    uid: u32,
+    outsider: Option<u32>,
+) -> Option<String> {
+    let shown = dir.display();
+    if metadata.is_symlink() || !metadata.is_dir() {
+        return Some(format!(
+            "{shown} is no longer a folder: run the command again"
+        ));
+    }
+    // mdame cannot tell root from another account outside its namespace.
+    let owner = match metadata.uid() {
+        owner if Some(owner) == outsider => 0,
+        owner => owner,
+    };
+    Some(match open_above(uid, metadata.mode(), owner)? {
+        Open::Owner => {
+            format!("{shown} belongs to another account: set XDG_STATE_HOME to a folder of yours")
+        }
+        Open::Writable => {
+            format!("others can write in {shown}, which has no sticky bit: run chmod go-w {shown}")
+        }
+    })
+}
+
+/// Why another account could replace a folder in a folder of `owner` and
+/// `mode`, if it could, for the account `uid`. As in OpenSSH, the folder
+/// must belong to root or to `uid`. Unlike OpenSSH, a group or others may
+/// write in it if it has the sticky bit, as /tmp has: each account can then
+/// remove or rename only its own files.
+fn open_above(uid: u32, mode: u32, owner: u32) -> Option<Open> {
+    const STICKY: u32 = 0o1000;
+    if owner != 0 && owner != uid {
+        Some(Open::Owner)
+    } else if mode & 0o022 != 0 && mode & STICKY == 0 {
+        Some(Open::Writable)
+    } else {
+        None
+    }
+}
+
+/// The uid that the kernel shows for root and each other account outside
+/// the user namespace of mdame, if that namespace does not map it, as in a
+/// bubblewrap sandbox. None outside such a namespace, and on macOS.
+fn outsider_uid() -> Option<u32> {
+    let overflow = fs::read_to_string("/proc/sys/kernel/overflowuid").ok()?;
+    let overflow = overflow.trim().parse().ok()?;
+    let uid_map = fs::read_to_string("/proc/self/uid_map").ok()?;
+    (!maps(&uid_map, overflow)).then_some(overflow)
+}
+
+/// Whether `uid_map`, as `/proc/self/uid_map` gives it, maps `uid`, an id
+/// in the namespace.
+fn maps(uid_map: &str, uid: u32) -> bool {
+    uid_map.lines().any(|line| {
+        let numbers: Vec<u64> = line
+            .split_whitespace()
+            .filter_map(|number| number.parse().ok())
+            .collect();
+        let &[inside, _, count] = numbers.as_slice() else {
+            return false;
+        };
+        (inside..inside + count).contains(&u64::from(uid))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_above_belongs_to_root_or_to_the_account() {
+        let uid = 1000;
+        let cases = [
+            (0o755, 0, None),
+            (0o700, uid, None),
+            (0o555, 0, None),
+            (0o755, 1001, Some(Open::Owner)),
+            (0o700, 65534, Some(Open::Owner)),
+            // The owner can write in it whatever its mode.
+            (0o1777, 1001, Some(Open::Owner)),
+        ];
+        for (mode, owner, expected) in cases {
+            assert_eq!(open_above(uid, mode, owner), expected, "{mode:o} {owner}");
+        }
+    }
+
+    #[test]
+    fn a_group_or_others_may_write_in_a_folder_above_only_with_the_sticky_bit() {
+        let uid = 1000;
+        let cases = [
+            (0o777, 0, Some(Open::Writable)),
+            (0o775, uid, Some(Open::Writable)),
+            (0o757, uid, Some(Open::Writable)),
+            (0o1777, 0, None),
+            (0o1770, uid, None),
+            (0o2775, uid, Some(Open::Writable)),
+            (0o4777, 0, Some(Open::Writable)),
+        ];
+        for (mode, owner, expected) in cases {
+            assert_eq!(open_above(uid, mode, owner), expected, "{mode:o} {owner}");
+        }
+    }
+
+    #[test]
+    fn a_uid_map_maps_the_ids_of_its_ranges() {
+        let all = "         0          0 4294967295\n";
+        assert!(maps(all, 0) && maps(all, 65534));
+        let sandbox = "      1000          0          1\n";
+        assert!(maps(sandbox, 1000));
+        assert!(!maps(sandbox, 0) && !maps(sandbox, 65534) && !maps(sandbox, 1001));
+        let podman = "0 1000 1\n1 100000 65536\n";
+        assert!(maps(podman, 0) && maps(podman, 65534) && !maps(podman, 65537));
+        assert!(!maps("", 0) && !maps("garbage\n", 0));
+    }
+}

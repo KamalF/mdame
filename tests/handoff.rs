@@ -16,8 +16,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 /// A mdame on 127.0.0.1:4891 with the token "secret", whose workspace is
-/// `<dir>/ws`, and whose state folder is `<dir>`. Gives the folder of the
-/// sockets, `<dir>/instances`.
+/// `<dir>/ws`, and whose state folder is `<dir>`. Gives the real path of
+/// the folder of the sockets, `<dir>/instances`.
 fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
     let dir = common::tempdir();
     let state = Arc::new(AppState {
@@ -28,7 +28,7 @@ fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
         ..common::workspace(dir.path(), files)
     });
     let socket = handoff::listen(dir.path(), state.clone()).unwrap();
-    let instances = dir.path().join("instances");
+    let instances = dir.path().canonicalize().unwrap().join("instances");
     assert_eq!(socket, instances.join("4891.sock"));
     (dir, state, instances)
 }
@@ -160,7 +160,8 @@ async fn a_folder_that_others_can_write_turns_the_handoff_off() {
         (true, 0o777),
     ] {
         let (dir, state, instances) = running(&[("a.md", b"")]);
-        let folder = if in_instances { &instances } else { dir.path() };
+        let real = dir.path().canonicalize().unwrap();
+        let folder = if in_instances { &instances } else { &real };
         chmod(folder, mode);
 
         let reason = handoff::find(dir.path(), &ws(&dir, "a.md"))
@@ -189,6 +190,40 @@ async fn a_link_in_place_of_a_folder_turns_the_handoff_off() {
         .unwrap_err();
     assert!(reason.contains("is a link"), "{reason}");
     assert_eq!(handoff::listen(dir.path(), state), None);
+}
+
+/// Another account that can write in a folder above the state folder could
+/// swap the state folder for a link to a folder of its own, between the
+/// check and the use. The sticky bit, as on /tmp, lets it remove only its
+/// own files.
+#[tokio::test]
+async fn a_folder_above_that_others_can_write_turns_the_handoff_off() {
+    let (dir, state, _instances) = running(&[("a.md", b"")]);
+    let above = dir.path().join("above");
+    let state_dir = above.join("mdame");
+    fs::create_dir(&above).unwrap();
+    chmod(&above, 0o755);
+    assert!(handoff::listen(&state_dir, state.clone()).is_some());
+    let path = ws(&dir, "a.md");
+    let reuse = ["mdame", "--no-open", "--reuse", path.to_str().unwrap()];
+    let reuse = Args::try_parse_from(reuse).unwrap();
+    assert_eq!(handoff::hand_off(&reuse, &state_dir).await, Ok(true));
+
+    chmod(&above, 0o777);
+    let reason = handoff::find(&state_dir, &path).await.unwrap_err();
+    let real = above.canonicalize().unwrap();
+    let fix = format!("run chmod go-w {}", real.display());
+    assert!(
+        reason.contains("no sticky bit") && reason.contains(&fix),
+        "{reason}"
+    );
+    let error = handoff::hand_off(&reuse, &state_dir).await.unwrap_err();
+    assert!(error.contains(&fix), "{error}");
+    assert_eq!(handoff::listen(&state_dir, state.clone()), None);
+
+    chmod(&above, 0o1777);
+    assert_eq!(handoff::hand_off(&reuse, &state_dir).await, Ok(true));
+    assert!(handoff::listen(&state_dir, state).is_some());
 }
 
 /// Without `--reuse`, the command starts a new mdame, which listens on no

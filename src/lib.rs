@@ -6,6 +6,7 @@ pub mod handoff;
 pub mod history;
 pub mod keys;
 pub mod render;
+mod safe_path;
 pub mod search;
 pub mod serve;
 pub mod server;

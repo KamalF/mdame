@@ -1,9 +1,9 @@
 //! The checks of a folder in the state folder, and of each folder above it,
 //! as OpenSSH's StrictModes checks the folders above `authorized_keys`.
 
-use std::fs::{self, Metadata};
+use std::fs::{self, Metadata, Permissions};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::error::io_message;
@@ -59,6 +59,22 @@ pub fn private_real_path(state_dir: &Path, name: &str) -> Result<Option<PathBuf>
         }
     }
     Ok(Some(dir))
+}
+
+/// Makes `dir`, a real path that `private_real_path` gave, a folder that
+/// no group or other account can enter, then checks it: a file system that
+/// ignores chmod keeps the mode that it had.
+pub fn make_private(dir: &Path) -> Result<(), String> {
+    let failed = |error: io::Error| format!("{}: {}", dir.display(), io_message(&error));
+    fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(failed)?;
+    let mode = fs::symlink_metadata(dir).map_err(failed)?.mode();
+    if mode & 0o077 != 0 {
+        let shown = dir.display();
+        return Err(format!(
+            "others can still enter {shown} after chmod 700: set XDG_STATE_HOME to a folder on a disk that keeps the rights of files"
+        ));
+    }
+    Ok(())
 }
 
 /// Why another account could put a file of its own in `dir`, the state

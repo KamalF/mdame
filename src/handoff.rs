@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -21,9 +22,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
 use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, new_token};
-use crate::config;
 use crate::error::io_message;
-use crate::safe_path::private_real_path;
+use crate::safe_path::{make_private, private_real_path};
 use crate::workspace::in_git_or_mdame;
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
@@ -224,12 +224,19 @@ fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, 
     let failed =
         |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
     let dir = state_dir.join(INSTANCES);
-    // A folder that another account can write in keeps its rights. The
-    // second check covers the folders that the first found missing.
+    // No folder is made under a path that fails the check. The second
+    // check covers the folders that the first found missing.
     private_real_path(state_dir, INSTANCES)?;
-    config::private_folder(&dir).map_err(|error| failed(&dir, error))?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|error| failed(&dir, error))?;
     let real = private_real_path(state_dir, INSTANCES)?
         .ok_or_else(|| format!("{}: gone", dir.display()))?;
+    // A link on the way, in a folder that the check does not cover, may
+    // lead the name to another folder by now.
+    make_private(&real)?;
     let socket = real.join(format!("{port}.sock"));
     if !fits(&socket) {
         return Ok(None);
@@ -242,6 +249,10 @@ fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, 
         return Err(failed(&socket, error));
     }
     let listener = UnixListener::bind(&socket).map_err(|error| failed(&socket, error))?;
+    // A connect needs the right to write in the socket, which a umask of
+    // 002 or 000 gives to a group or to others.
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
+        .map_err(|error| failed(&socket, error))?;
     Ok(Some((listener, socket)))
 }
 

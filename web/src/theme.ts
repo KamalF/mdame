@@ -4,6 +4,7 @@ import { chooseFont, currentFont, FONTS } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { chooseOutline, layoutOutline, outlineOn } from "./outline.ts";
 import { chooseSpellcheck, spellcheckOn } from "./spellcheck.ts";
+import { chooseVim, vimOn } from "./vim.ts";
 import { load, store } from "./storage.ts";
 import { apply, KEY } from "./stylesheets.ts";
 import { chooseWidth, currentWidth, WIDTHS } from "./width.ts";
@@ -42,7 +43,7 @@ export function label(theme: string): string {
 
 /** The View options button of the status bar: its menu holds the theme,
  * with the user `themes`, the font and the width of the content, the
- * outline and the spellcheck. */
+ * outline, the spellcheck and vim mode. */
 export function themeButton(themes: readonly string[]): HTMLElement {
   // As the menu's invoker, the button is outside its light dismiss: a click
   // on it closes the open menu rather than opening it again.
@@ -108,6 +109,7 @@ export function themeButton(themes: readonly string[]): HTMLElement {
       heading("Show"),
       item("Outline", outlineOn(), () => chooseOutline(!outlineOn())),
       item("Spellcheck", spellcheckOn(), () => chooseSpellcheck(!spellcheckOn())),
+      item("Vim keys", vimOn(), () => chooseVim(!vimOn())),
     );
   }
 

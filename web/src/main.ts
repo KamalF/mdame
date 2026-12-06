@@ -27,7 +27,10 @@ let editorLoad: Promise<typeof import("./editor.ts")> | undefined;
 
 function loadEditor() {
   editorLoad ??= import("./editor.ts").then(
-    (module) => (editor = module),
+    (module) => {
+      module.onClose(stopEditing);
+      return (editor = module);
+    },
     (error) => {
       // The next edit tries again: mdame may be back.
       editorLoad = undefined;
@@ -544,7 +547,7 @@ addEventListener("keydown", (event: KeyboardEvent) => {
   if (document.querySelector("dialog[open], :popover-open")) return;
   // With the overlay open, Esc only closes it: the sidebar's own listener,
   // which runs after this one, does it.
-  if (!route().editing || sidebar.isOverlayOpen()) return;
+  if (!route().editing || sidebar.isOverlayOpen() || editor?.ownsEscape()) return;
   // Otherwise the browser applies this Esc to the dialog that it opens,
   // which closes at once.
   event.preventDefault();

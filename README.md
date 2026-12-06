@@ -226,6 +226,9 @@ characters in the built-in themes, 72 with Mono), Wide (80 characters) or Full
 At the right of the text, an outline lists the h2 and h3 headings of the file.
 View options hides it.
 
+View options also turns on Vim keys in the editor. Then `:w` saves, `:q`
+closes the editor, and Esc goes back to normal mode.
+
 The editor underlines spelling mistakes, with your browser's dictionary. View
 options turns this off. If your browser checks spelling online, as Chrome does
 with Enhanced spell check, it sends the text that you edit to its vendor.

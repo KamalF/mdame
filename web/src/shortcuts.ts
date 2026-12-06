@@ -1,6 +1,7 @@
 import { modal } from "./dialogs.ts";
 import { icon } from "./icons.ts";
 import type { Action, Bindings } from "./keys.ts";
+import { vimOn } from "./vim.ts";
 
 const REPOSITORY = "https://github.com/KamalF/mdame";
 
@@ -120,8 +121,10 @@ export function openHelp(version: string, readOnly: boolean, bindings: Bindings)
   const [find, undo] = [keyLabel("Mod-f", mac), keyLabel("Mod-z", mac)];
   note.textContent = readOnly
     ? "mdame is read-only: it offers no editor."
-    : "The editor also keeps the keys of CodeMirror, such as " +
-      `${find} to find and ${undo} to undo.`;
+    : vimOn()
+      ? "Vim keys are on: in the editor, :w saves, :q closes the editor, and Esc goes back to normal mode."
+      : "The editor also keeps the keys of CodeMirror, such as " +
+        `${find} to find and ${undo} to undo.`;
   const footer = document.createElement("p");
   footer.className = "mdame-dialog-note";
   footer.append(

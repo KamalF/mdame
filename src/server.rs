@@ -4,6 +4,7 @@ use crate::app::{
 use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
 use crate::history::{self, Revision};
+use crate::keys::Bindings;
 use crate::search;
 use crate::themes;
 use crate::tree;
@@ -34,6 +35,7 @@ struct StateResponse {
     workspace: WorkspaceResponse,
     themes: Vec<String>,
     read_only: bool,
+    keys: Bindings,
 }
 
 #[derive(Serialize)]
@@ -55,6 +57,7 @@ async fn state(State(app): State<Arc<AppState>>) -> Result<Json<StateResponse>, 
         },
         themes,
         read_only: app.read_only,
+        keys: app.config.bindings.clone(),
     }))
 }
 

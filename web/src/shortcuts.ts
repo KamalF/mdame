@@ -1,12 +1,14 @@
 import { modal } from "./dialogs.ts";
 import { icon } from "./icons.ts";
+import type { Action, Bindings } from "./keys.ts";
 
 const REPOSITORY = "https://github.com/KamalF/mdame";
 
 /** Keys in CodeMirror's notation: "Mod-s" is ⌘S on macOS and Ctrl+S
  * elsewhere. */
 interface Shortcut {
-  keys: string[];
+  /** The keys, or the action of the page whose keys the bindings give. */
+  keys: string[] | Action;
   action: string;
   /** Needs the editor, which a read-only mdame does not offer. */
   edits?: true;
@@ -22,14 +24,14 @@ export const HELP: Group[] = [
   {
     group: "Outside the editor",
     shortcuts: [
-      { keys: ["e"], action: "Edit the file", edits: true },
-      { keys: ["h", "r"], action: "Compare with a revision", edits: true },
-      { keys: ["n"], action: "New file, in the folder of the file or of the row", edits: true },
-      { keys: ["q"], action: "Copy the lines of the selection as a quote, with their path" },
-      { keys: ["s"], action: "Search the contents of the files" },
-      { keys: ["/"], action: "Filter the files by name" },
-      { keys: ["b"], action: "Hide or show the sidebar" },
-      { keys: ["?"], action: "Show this help" },
+      { keys: "edit", action: "Edit the file", edits: true },
+      { keys: "revisions", action: "Compare with a revision", edits: true },
+      { keys: "new_file", action: "New file, in the folder of the file or of the row", edits: true },
+      { keys: "quote", action: "Copy the lines of the selection as a quote, with their path" },
+      { keys: "search", action: "Search the contents of the files" },
+      { keys: "filter", action: "Filter the files by name" },
+      { keys: "sidebar", action: "Hide or show the sidebar" },
+      { keys: "help", action: "Show this help" },
       { keys: ["Escape"], action: "Close a dialog or a panel" },
     ],
   },
@@ -79,20 +81,28 @@ export function keyLabel(key: string, mac: boolean): string {
   return [...modifiers.map((modifier) => symbols[modifier]), shown].join(mac ? "" : "+");
 }
 
-/** The help without the keys of the editor when mdame is read-only. */
-export function helpFor(readOnly: boolean): Group[] {
-  if (!readOnly) return HELP;
-  return HELP.filter(({ edits }) => !edits).map((group) => ({
-    ...group,
-    shortcuts: group.shortcuts.filter(({ edits }) => !edits),
+/** The help with the keys of `bindings`, and without the keys of the
+ * editor when mdame is read-only. */
+export function helpFor(
+  readOnly: boolean,
+  bindings: Bindings,
+): { group: string; shortcuts: { keys: string[]; action: string }[] }[] {
+  return HELP.filter(({ edits }) => !readOnly || !edits).map(({ group, shortcuts }) => ({
+    group,
+    shortcuts: shortcuts
+      .filter(({ edits }) => !readOnly || !edits)
+      .map(({ keys, action }) => ({
+        keys: typeof keys === "string" ? bindings[keys] : keys,
+        action,
+      })),
   }));
 }
 
 /** Opens the shortcut help, with `version` in its footer. */
-export function openHelp(version: string, readOnly: boolean) {
+export function openHelp(version: string, readOnly: boolean, bindings: Bindings) {
   const mac = /Mac/.test(navigator.platform);
   const body: Node[] = [];
-  for (const { group, shortcuts } of helpFor(readOnly)) {
+  for (const { group, shortcuts } of helpFor(readOnly, bindings)) {
     const title = document.createElement("h3");
     title.textContent = group;
     const list = document.createElement("dl");

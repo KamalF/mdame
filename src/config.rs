@@ -7,11 +7,17 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::io_message;
+use crate::keys::{Bindings, Keys};
 
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub snapshots_per_file: Option<usize>,
+    #[serde(default)]
+    keys: Keys,
+    /// The keys of the page's actions, checked at load.
+    #[serde(skip)]
+    pub bindings: Bindings,
 }
 
 impl Config {
@@ -24,7 +30,12 @@ impl Config {
 pub fn load(path: &Path) -> Result<Config, String> {
     let named = |message: String| format!("{}: {message}", path.display());
     match fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).map_err(|error| named(error.to_string())),
+        Ok(text) => {
+            let mut config: Config =
+                toml::from_str(&text).map_err(|error| named(error.to_string()))?;
+            config.bindings = config.keys.bindings().map_err(named)?;
+            Ok(config)
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Config::default()),
         Err(error) => Err(named(io_message(&error))),
     }
@@ -120,6 +131,26 @@ mod tests {
         fs::write(&path, "snapshot_per_file = 5\n").unwrap();
         let error = load(&path).unwrap_err();
         assert!(error.contains("unknown field `snapshot_per_file`"));
+    }
+
+    #[test]
+    fn reads_the_keys() {
+        let dir = crate::workspace::tempdir();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[keys]\nedit = \"i\"\n").unwrap();
+        let bindings = serde_json::to_value(load(&path).unwrap().bindings).unwrap();
+        assert_eq!(bindings["edit"], serde_json::json!(["i"]));
+        assert_eq!(bindings["search"], serde_json::json!(["s"]));
+    }
+
+    #[test]
+    fn two_actions_on_one_key_stop_mdame() {
+        let dir = crate::workspace::tempdir();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[keys]\nsearch = \"e\"\n").unwrap();
+        let error = load(&path).unwrap_err();
+        assert!(error.starts_with(&path.display().to_string()), "{error}");
+        assert!(error.contains("both edit and search"), "{error}");
     }
 
     #[test]

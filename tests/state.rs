@@ -18,4 +18,7 @@ async fn state_gives_the_workspace_and_its_start_file() {
     let root = dir.path().canonicalize().unwrap();
     assert_eq!(body["workspace"]["root"], root.display().to_string());
     assert_eq!(body["workspace"]["start"], "a.md");
+    // The defaults, with no config.toml.
+    assert_eq!(body["keys"]["edit"], serde_json::json!(["e"]));
+    assert_eq!(body["keys"]["revisions"], serde_json::json!(["h", "r"]));
 }

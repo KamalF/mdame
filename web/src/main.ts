@@ -9,7 +9,7 @@ import { askNewFile, confirmDiscard } from "./dialogs.ts";
 import type { EditorState } from "./editor.ts";
 import { applyFont } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
-import { bindKeys, isPlainClick } from "./keys.ts";
+import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
 import { selectionQuote } from "./quote.ts";
 import { openSearch } from "./search.ts";
@@ -71,8 +71,8 @@ function showStatus(state: State) {
     iconButton(
       "Keyboard shortcuts",
       "keyboard",
-      () => openHelp(state.version, readOnly),
-      "Keyboard shortcuts (?)",
+      () => openHelp(state.version, readOnly, state.keys),
+      hint("Keyboard shortcuts", "help"),
     ),
     theme.themeButton(state.themes),
   );
@@ -115,8 +115,8 @@ function showFileStatus(path: string, file: view.FileView) {
   fileStatus.append(copyPath);
   if (file.editable) {
     fileStatus.append(
-      iconButton("Edit", "pencil", () => startEditing(path), "Edit (e)"),
-      iconButton("Revisions", "recent", () => startEditing(path, true), "Revisions (h)"),
+      iconButton("Edit", "pencil", () => startEditing(path), hint("Edit", "edit")),
+      iconButton("Revisions", "recent", () => startEditing(path, true), hint("Revisions", "revisions")),
     );
   }
   if (file.family !== "image") {
@@ -146,7 +146,12 @@ function showEditStatus(state: EditorState) {
   const label = state.preview ? "Hide preview" : "Show preview";
   const preview = iconButton(label, "columns", () => editor?.togglePreview());
   preview.setAttribute("aria-pressed", String(state.preview));
-  const revisions = iconButton("Revisions", "recent", () => editor?.toggleRevisions(), "Revisions (h)");
+  const revisions = iconButton(
+    "Revisions",
+    "recent",
+    () => editor?.toggleRevisions(),
+    hint("Revisions", "revisions"),
+  );
   revisions.setAttribute("aria-pressed", String(state.revisions));
   const save = document.createElement("button");
   save.className = "mdame-status-button";
@@ -425,7 +430,7 @@ async function copyQuote() {
   }
   const quote = selectionQuote(article, path, source);
   if (quote === null) {
-    flash("Select text of the file, then press q");
+    flash(`Select text of the file, then press ${firstKey("quote")}`);
     return;
   }
   try {
@@ -481,20 +486,19 @@ async function showWorkspace(state: State) {
   status.prepend(button);
   sidebar.setupLayout({ frame, nav, handle, backdrop, button });
   bindKeys({
-    b: sidebar.toggleSidebar,
-    "/": sidebar.focusFilter,
-    e: () => {
+    sidebar: sidebar.toggleSidebar,
+    filter: sidebar.focusFilter,
+    edit: () => {
       const path = editableShown();
       if (path) startEditing(path);
     },
-    h: toggleRevisions,
-    r: toggleRevisions,
-    n: () => {
+    revisions: toggleRevisions,
+    new_file: () => {
       if (!readOnly) newFile(sidebar.focusedFolder() ?? sidebar.folderOf(route().path ?? ""));
     },
-    q: copyQuote,
-    s: search,
-    "?": () => openHelp(state.version, readOnly),
+    quote: copyQuote,
+    search,
+    help: () => openHelp(state.version, readOnly, state.keys),
   });
   const mounted = sidebar.mount(nav, {
     root,
@@ -555,6 +559,7 @@ function show(state: State) {
   if (state.workspace.root === shownRoot) return;
   shownRoot = state.workspace.root;
   readOnly = state.read_only;
+  setBindings(state.keys);
   showStatus(state);
   showWorkspace(state);
 }

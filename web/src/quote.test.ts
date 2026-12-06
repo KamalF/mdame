@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lineAt, quoteText } from "./quote.ts";
+import { copiedNote, lineAt, quoteText } from "./quote.ts";
 
 test("a line break counts as a line of the source only in inline text and code", () => {
   expect(lineAt(4, 2, "inline", false)).toBe(6);
@@ -21,4 +21,9 @@ test("the quote leaves out blank lines at its ends, and keeps those inside", () 
   const source = "a\n\nb\n\n";
   expect(quoteText("a.md", source, 0, 9)?.text).toBe("a.md:1-3\n> a\n>\n> b\n\n");
   expect(quoteText("a.md", source, 2, 2)).toBeNull();
+});
+
+test("the note says line for one line, and lines for more", () => {
+  expect(copiedNote("9")).toBe("Copied line 9 as a quote");
+  expect(copiedNote("9-12")).toBe("Copied lines 9–12 as a quote");
 });

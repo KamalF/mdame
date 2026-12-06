@@ -283,9 +283,9 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
     if (!read) {
       const origin = pane.getBoundingClientRect().top - pane.scrollTop;
       const blocks = [...pane.querySelectorAll("[data-sourcepos]")]
-        // The content of a closed <details> has no box: its rect of zeros
-        // would be an anchor at the current scroll position.
-        .filter((el) => el.getClientRects().length > 0)
+        // The content of a closed <details> may keep a box, laid out as if
+        // the block were open: its top would be an anchor out of order.
+        .filter((el) => el.checkVisibility())
         .map((el) => ({
           line: parseInt(el.getAttribute("data-sourcepos")!),
           top: el.getBoundingClientRect().top - origin,

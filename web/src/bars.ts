@@ -92,8 +92,9 @@ function place(article: HTMLElement) {
   // All the reads, then all the writes: a read after a write lays the page
   // out again.
   const rects = drawn.map(({ target }) =>
-    // A block in a closed `<details>` has no box.
-    target.getClientRects().length === 0 ? null : target.getBoundingClientRect(),
+    // A block in a closed `<details>` may keep a box, laid out as if the
+    // block were open.
+    target.checkVisibility() ? target.getBoundingClientRect() : null,
   );
   // From the block at the top of the article: a row of a table that
   // scrolls moves with the scroll, and its table does not.

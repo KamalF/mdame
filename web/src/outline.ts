@@ -82,7 +82,7 @@ let highlighted = -1;
  * the scroll. Near the end of a file, the heading cannot reach the top. */
 let target: { element: Element; scrollTop: number } | undefined;
 /** The top of each entry's heading in the pane's content, or null for a
- * heading with no box, as in a closed `<details>`. Read at each layout,
+ * hidden heading, as in a closed `<details>`. Read at each layout,
  * not at each scroll: a dense 1 MB file has 4,000 headings. */
 let tops: (number | null)[] = [];
 // Made at the first outline: the tests run with no DOM.
@@ -194,7 +194,7 @@ export function layoutOutline() {
   layoutWide(article);
   const origin = pane.getBoundingClientRect().top - pane.scrollTop;
   tops = shown.entries.map(({ element }) =>
-    element.getClientRects().length === 0 ? null : element.getBoundingClientRect().top - origin,
+    element.checkVisibility() ? element.getBoundingClientRect().top - origin : null,
   );
   spy();
 }

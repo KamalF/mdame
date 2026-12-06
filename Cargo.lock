@@ -1144,6 +1144,8 @@ dependencies = [
  "csv",
  "futures-util",
  "getrandom 0.4.3",
+ "hyper",
+ "hyper-util",
  "ignore",
  "insta",
  "notify-debouncer-full",

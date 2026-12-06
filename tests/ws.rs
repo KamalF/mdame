@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use mdame::app::AppState;
+use mdame::serve::{HEADER_TIMEOUT, serve};
 use mdame::server::router;
 use mdame::watch::Event;
 use tokio::net::{TcpListener, TcpStream};
@@ -16,11 +17,15 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The `Arc` lets the test send events.
-async fn serve(state: AppState) -> (Arc<AppState>, String) {
+async fn served(state: AppState) -> (Arc<AppState>, String) {
+    served_with(state, HEADER_TIMEOUT).await
+}
+
+async fn served_with(state: AppState, header_timeout: Duration) -> (Arc<AppState>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let state = Arc::new(AppState { addr, ..state });
-    tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
+    tokio::spawn(serve(listener, router(state.clone()), header_timeout));
     (state, format!("ws://{addr}/ws"))
 }
 
@@ -39,7 +44,7 @@ async fn next_text(client: &mut Client) -> String {
 #[tokio::test]
 async fn file_change_reaches_the_tab_with_a_relative_path() {
     let dir = common::tempdir();
-    let (_state, url) = serve(common::workspace(dir.path(), &[("docs/a.md", b"# A\n")])).await;
+    let (_state, url) = served(common::workspace(dir.path(), &[("docs/a.md", b"# A\n")])).await;
     let mut client = connect(&url).await;
     // On macOS, FSEvents can report the creation of the workspace's files
     // after the watch starts, as in `tests/watch.rs`.
@@ -65,7 +70,7 @@ async fn file_change_reaches_the_tab_with_a_relative_path() {
 /// A socket that a stolen token opened must not keep getting events.
 #[tokio::test]
 async fn a_new_token_closes_the_sockets_of_the_old_one() {
-    let (state, url) = serve(common::local()).await;
+    let (state, url) = served(common::local()).await;
     let mut client = connect(&url).await;
 
     state.access.lock().unwrap().token = Some("new".to_string());
@@ -78,9 +83,21 @@ async fn a_new_token_closes_the_sockets_of_the_old_one() {
     assert!(closed);
 }
 
+/// A tab keeps its socket open, idle, for as long as it shows the page.
+#[tokio::test]
+async fn the_header_timeout_does_not_close_a_socket() {
+    let header_timeout = Duration::from_millis(100);
+    let (state, url) = served_with(common::local(), header_timeout).await;
+    let mut client = connect(&url).await;
+
+    tokio::time::sleep(4 * header_timeout).await;
+    state.events.send(Event::Resync).unwrap();
+    assert_eq!(next_text(&mut client).await, r#"{"type":"resync"}"#);
+}
+
 #[tokio::test]
 async fn every_tab_gets_each_event() {
-    let (state, url) = serve(common::local()).await;
+    let (state, url) = served(common::local()).await;
     let mut first = connect(&url).await;
     let mut second = connect(&url).await;
 
@@ -92,7 +109,7 @@ async fn every_tab_gets_each_event() {
 
 #[tokio::test]
 async fn lagging_tab_gets_resync() {
-    let (state, url) = serve(common::local()).await;
+    let (state, url) = served(common::local()).await;
     let mut client = connect(&url).await;
 
     // This test runs on one thread: the loop does not yield, so the
@@ -112,7 +129,7 @@ async fn lagging_tab_gets_resync() {
 
 #[tokio::test]
 async fn closed_tab_unsubscribes() {
-    let (state, url) = serve(common::local()).await;
+    let (state, url) = served(common::local()).await;
     let client = connect(&url).await;
     assert_eq!(state.events.receiver_count(), 1);
 

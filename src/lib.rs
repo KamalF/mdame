@@ -7,6 +7,7 @@ pub mod history;
 pub mod keys;
 pub mod render;
 pub mod search;
+pub mod serve;
 pub mod server;
 pub mod themes;
 pub mod tree;

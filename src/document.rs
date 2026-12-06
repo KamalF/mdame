@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::error::io_message;
 use crate::history::{self, Revision};
 use crate::render::{self, Family};
-use crate::workspace::{fd_path, is_git_or_mdame, is_hidden};
+use crate::workspace::{fd_path, is_git_or_mdame, is_hidden, open_regular};
 
 /// Bigger files are not rendered: the page would freeze. The editor can
 /// still open them. Its preview checks the limit too, so that it sends no
@@ -466,14 +466,14 @@ fn not_text() -> io::Error {
     io::Error::new(ErrorKind::Unsupported, "not a UTF-8 text file")
 }
 
-/// The type is checked before the open: opening a FIFO blocks until a
-/// writer comes, maybe never.
+/// The type is checked before the open too, so that mdame opens no FIFO
+/// or device unless one is swapped in: the open of a FIFO frees a writer
+/// that waits for a reader, which then loses its pipe.
 fn open_file(dir: &Dir, path: &str, options: &OpenOptions) -> io::Result<(File, Metadata)> {
-    let metadata = dir.metadata(path)?;
-    if !metadata.is_file() {
+    if !dir.metadata(path)?.is_file() {
         return Err(io::Error::new(ErrorKind::NotFound, "not a file"));
     }
-    Ok((dir.open_with(path, options)?, metadata))
+    open_regular(dir, path, options)
 }
 
 /// The file can grow after its size was checked: read one byte more than

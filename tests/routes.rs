@@ -4,6 +4,8 @@ mod common;
 
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::{HOST, JSON, etag, send_body, status_and_json};
@@ -111,5 +113,39 @@ async fn path_routes_stay_in_the_workspace() {
                 );
             }
         }
+    }
+}
+
+/// A FIFO, under a name that the type check takes, gives an error at once:
+/// an open of a FIFO waits for a writer, maybe for ever.
+#[test]
+fn path_routes_refuse_a_fifo_at_once() {
+    let dir = common::tempdir();
+    workspace(dir.path());
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("ws/fifo.md"))
+        .status();
+    assert!(made.unwrap().success());
+    let save = json!({ "content": "# B\n" }).to_string();
+    for (method, route) in PATH_ROUTES {
+        let uri = route.replace("{}", "fifo.md");
+        let state = workspace(dir.path());
+        let (body, answer) = (save.clone(), uri.clone());
+        let (sent, answered) = mpsc::channel();
+        // A thread and a runtime of its own: a runtime that a test drops
+        // waits for its blocking tasks, which a FIFO may never end.
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let headers = [HOST, JSON, ("if-match", "\"0\"")];
+            let response = runtime.block_on(send_body(state, method, &answer, &headers, &body));
+            let _ = sent.send(response.status());
+        });
+        let status = answered
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{uri} waits on the FIFO"));
+        assert!(status.is_client_error(), "{uri}: {status}");
     }
 }

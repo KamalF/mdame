@@ -3,16 +3,16 @@ import "../styles/content.css";
 import "../styles/print.css";
 import { Idiomorph } from "idiomorph";
 import { api, type ApiError } from "./api.ts";
-import { blocksOf, clearBars, drawBars } from "./bars.ts";
+import { clearBars, drawBars } from "./bars.ts";
 import { Seen } from "./changes.ts";
 import { copy } from "./copy.ts";
 import { highlightAll } from "./codehl.ts";
 import { DIAGRAM_BLOCKS, renderDiagrams } from "./diagrams.ts";
 import { iconButton } from "./icons.ts";
 import { scrolledTo, showOutline } from "./outline.ts";
-import { blockAt } from "./search.ts";
 import { encodePath } from "./sidebar.ts";
 import { isDark } from "./stylesheets.ts";
+import { blockFor, showLine } from "./topline.ts";
 import { watchWide } from "./wide.ts";
 import { forgetWords } from "./words.ts";
 
@@ -87,12 +87,19 @@ export function viewHref(href: string): string {
 }
 
 /** Shows the rendered file in `el`, and returns its `/api/file` answer, or
- * null when it failed or a later request replaced this one. */
-export async function showFile(el: HTMLElement, path: string): Promise<FileView | null> {
+ * null when it failed or a later request replaced this one. With `line`,
+ * the block of that source line shows at the top, in the place of the
+ * `#…` target. */
+export async function showFile(
+  el: HTMLElement,
+  path: string,
+  line?: number,
+): Promise<FileView | null> {
+  const place = () => (line === undefined ? scrollToHash() : showLine(el, line));
   // Moving between `#…` of the file on screen only scrolls, and its
   // diagrams may still move the target.
   if (shown?.path === path) {
-    scrollToHash();
+    place();
     return shown.file;
   }
   const id = ++request;
@@ -112,13 +119,13 @@ export async function showFile(el: HTMLElement, path: string): Promise<FileView 
   // Before the scroll: with Full, the outline narrows the column, and the
   // text wraps again. The dots come with the bars.
   showOutline(article);
-  scrollToHash();
+  place();
   highlightAll(article);
   themes.set(article, isDark());
   renderDiagrams(article).then(() => {
     if (id !== request) return;
     // A diagram above the `#…` target moves it once drawn.
-    scrollToHash();
+    place();
     // A bar on a diagram marks the drawing, not its code.
     bars(article, path, file);
   });
@@ -461,7 +468,7 @@ export function scrollToHash() {
     return;
   }
   if (!line) return;
-  const { blocks, elements } = blocksOf(document.querySelector("#mdame-content > article"));
+  const article = document.querySelector("#mdame-content > article");
   // Other types have no blocks: they stay at the top.
-  elements[blockAt(blocks, Number(line[1]))]?.scrollIntoView({ block: "center" });
+  blockFor(article, Number(line[1]))?.scrollIntoView({ block: "center" });
 }

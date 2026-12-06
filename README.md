@@ -81,8 +81,9 @@ Then run `mdame` at the root of the project, and ask Claude Code for a plan.
 1. The plan shows in the status bar, which lists the files that changed. A
    click opens it.
 2. Press `e` to edit it, for example to drop a step, and save with Ctrl+S (⌘S
-   on macOS). Press Esc to go back to the view, and tell the agent to read the
-   plan again.
+   on macOS). The editor opens at the part that the view showed. Press Esc to
+   go back to the view, at the part that the editor showed, and tell the agent
+   to read the plan again.
 3. When the agent rewrites the plan, a bar marks each block that changed. `h`
    opens diff mode, where "Last seen" shows the text that you last saw, and
    its Restore button brings it back.

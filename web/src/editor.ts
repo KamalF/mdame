@@ -27,6 +27,14 @@ interface Source {
   modified: number;
 }
 
+/** How the editor opens. */
+export interface Opening {
+  /** In diff mode. */
+  revisions?: boolean;
+  /** The source line to show at the top, with the cursor at its start. */
+  line?: number;
+}
+
 /** What the status bar shows while editing. */
 export interface EditorState {
   path: string;
@@ -155,13 +163,13 @@ export function mountFailed(): boolean {
   return failed;
 }
 
-/** Opens `path` in `el`, in diff mode if `withRevisions`. If it fails,
- * `el` shows the reason. */
+/** Opens `path` in `el`, as `opening` asks. If it fails, `el` shows the
+ * reason. */
 export async function mount(
   el: HTMLElement,
   path: string,
   listener: (state: EditorState) => void,
-  withRevisions = false,
+  opening: Opening = {},
 ) {
   unmount();
   const id = ++request;
@@ -221,6 +229,14 @@ export async function mount(
   split.append(host, divider, previewPane);
   setupSplit(split, divider);
   el.replaceChildren(split);
+  if (opening.line !== undefined) {
+    // The file may have lost lines since the view showed it.
+    const at = view.state.doc.line(Math.min(opening.line, view.state.doc.lines)).from;
+    view.dispatch({
+      selection: { anchor: at },
+      effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }),
+    });
+  }
   preview.onRender(linkScroll(view, previewPane));
   if (previewOn) preview.show(previewPane, path, source.content);
   open = {
@@ -238,7 +254,7 @@ export async function mount(
   };
   report();
   view.focus();
-  if (withRevisions) toggleRevisions();
+  if (opening.revisions) toggleRevisions();
   if (missed) check(open);
 }
 
@@ -282,7 +298,7 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
 
   /** The source line at the top of the editor, fractional. */
   function editorLine(): number {
-    const height = scroller.getBoundingClientRect().top - view.documentTop;
+    const height = topHeight(view);
     const block = view.lineBlockAtHeight(height);
     const fraction = Math.min(1, Math.max(0, (height - block.top) / block.height));
     return view.state.doc.lineAt(block.from).number + fraction;
@@ -321,6 +337,20 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
     if (article) resized.observe(article);
     alignPreview();
   };
+}
+
+/** The height of the editor's top edge in its document. */
+function topHeight(view: EditorView): number {
+  return view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+}
+
+/** The line at the top of the editor, or null at the top of its text. */
+export function topLine(): number | null {
+  if (!open || open.view.scrollDOM.scrollTop === 0) return null;
+  const { view } = open;
+  // 1 px down: the line that the editor scrolled to the top may start a
+  // fraction of a pixel below the edge.
+  return view.state.doc.lineAt(view.lineBlockAtHeight(topHeight(view) + 1).from).number;
 }
 
 /** The file moved to `to`: the editor follows it, with its text, its

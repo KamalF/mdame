@@ -6,7 +6,7 @@ import { api, errorFrom, exists, isHeld, request, setHold, type State } from "./
 import { ChangeList, changesItem } from "./changelist.ts";
 import { copyButton, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
-import type { EditorState } from "./editor.ts";
+import type { EditorState, Opening } from "./editor.ts";
 import { applyFont } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
@@ -17,6 +17,7 @@ import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
 import * as sidebar from "./sidebar.ts";
 import * as theme from "./theme.ts";
+import { viewTopLine } from "./topline.ts";
 import * as view from "./view.ts";
 import { applyWidth } from "./width.ts";
 import { articleWords, PER_MINUTE, wordLabel } from "./words.ts";
@@ -191,9 +192,9 @@ function editUrl(path: string): string {
 
 let routes = 0;
 
-/** Shows what the address names: the editor, in diff mode if
- * `withRevisions`, or the view. */
-function showRoute(withRevisions = false) {
+/** Shows what the address names: the editor, as `opening` asks, or the
+ * view. */
+function showRoute(opening: Opening = {}) {
   if (readOnly && route().editing) {
     history.replaceState(null, "", sidebar.viewUrl(route().path!) + location.hash);
   }
@@ -213,7 +214,7 @@ function showRoute(withRevisions = false) {
         // Before `forget`: the editor of another file leaves it.
         loaded.unmount();
         view.forget(path);
-        loaded.mount(content, path, showEditStatus, withRevisions);
+        loaded.mount(content, path, showEditStatus, opening);
       },
       () => {
         if (id !== routes) return;
@@ -222,9 +223,24 @@ function showRoute(withRevisions = false) {
       },
     );
   } else {
-    editor?.unmount();
+    closeEditor();
     showContent(path);
   }
+}
+
+/** The line at the top of the editor that closed last: the view of its
+ * file starts there. */
+let closedAt: { path: string; line: number } | null = null;
+
+/** Closes the editor and keeps its top line for the view. It also
+ * cancels a mount that waits for its file. */
+function closeEditor() {
+  const path = editedPath();
+  if (path !== null) {
+    const line = editor!.topLine();
+    closedAt = line === null ? null : { path, line };
+  }
+  editor?.unmount();
 }
 
 async function mayLeaveEditor(): Promise<boolean> {
@@ -236,9 +252,10 @@ async function mayLeaveEditor(): Promise<boolean> {
 let editingFromView = false;
 
 function startEditing(path: string, withRevisions = false) {
+  const line = view.shownPath() === path ? viewTopLine(content) : null;
   history.pushState(null, "", editUrl(path));
   editingFromView = true;
-  showRoute(withRevisions);
+  showRoute({ revisions: withRevisions, line: line ?? undefined });
 }
 
 /** The file that the view shows, if the editor may open it: as the Edit
@@ -264,7 +281,7 @@ async function stopEditing() {
   if (!editing || !path || !(await mayLeaveEditor())) return;
   // A rename during the dialog moved the editor.
   const closed = editedPath() ?? path;
-  editor?.unmount();
+  closeEditor();
   if (editingFromView) {
     editingFromView = false;
     history.back();
@@ -278,8 +295,10 @@ function showContent(path: string | null) {
   // While the discard dialog of a Back is open, the address already names
   // the next page but the editor is still on screen.
   if (editedPath() !== null) return;
+  const line = closedAt?.path === path ? closedAt.line : undefined;
+  closedAt = null;
   fileStatus.replaceChildren();
-  if (path) view.showFile(content, path).then((file) => file && showFileStatus(path, file));
+  if (path) view.showFile(content, path, line).then((file) => file && showFileStatus(path, file));
   else view.showNothing(content, fileCount === 0);
 }
 

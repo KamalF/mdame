@@ -118,13 +118,9 @@ lists the options.
 If a mdame runs already and serves `PATH`, `mdame PATH` opens a new tab on that
 mdame, then exits: no second server starts. A mdame serves its folder and each
 file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
-`-H` or `--read-only`, mdame always starts a new server. If another account can
-write in mdame's state folder, `~/.local/state/mdame/`, or in a folder above it
-that has no sticky bit, mdame warns, names the `chmod` that fixes it, and starts
-a new server: `--reuse` fails instead. The token then lasts one run too: after
-a restart, each tab needs the URL that mdame prints. Debian and Ubuntu give
-each account a private group, of the same name and with no other member: that
-group may write in these folders, as it can after a umask of 002.
+`-H` or `--read-only`, mdame always starts a new server. A command hands off
+only to a mdame of the same user, and a mdame answers only the commands of
+that user: the system tells each one who runs the other.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

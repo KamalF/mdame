@@ -150,7 +150,8 @@ a restart, each tab needs the URL that mdame prints.
   a `.mdame` folder at the root, which holds its own `.gitignore`.
 - With `--read-only`, mdame refuses every change to the files, and offers no
   editor: for a folder that you only watch, or that you share on your network
-  with `-H 0.0.0.0`.
+  with `-H 0.0.0.0`. An open tab reloads when mdame restarts with or without
+  it, or with other keys.
 
 Files that `.gitignore` hides stay out of the tree and the search. Changes in
 the folders that it hides stay out of the list of changes. To hide more, such

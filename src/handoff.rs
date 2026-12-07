@@ -191,7 +191,7 @@ fn fits(socket: &Path) -> bool {
 pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
     timeout(CLIENT_WAIT, async {
         let mut stream = UnixStream::connect(socket).await?;
-        same_user(our_uid(), peer_uid(&stream))
+        same_user(our_uid(), peer_uid(&stream), overflow_uid())
             .map_err(|reason| io::Error::new(ErrorKind::PermissionDenied, reason))?;
         let request = Request {
             path: path.into(),
@@ -277,7 +277,7 @@ async fn accept(listener: UnixListener, app: Arc<AppState>) {
 async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
     // The folder and the socket keep other users out, unless their rights
     // changed. Root gets past them in any case.
-    if let Err(reason) = same_user(our_uid(), peer_uid(&stream)) {
+    if let Err(reason) = same_user(our_uid(), peer_uid(&stream), overflow_uid()) {
         tracing::warn!("handoff: closed a connection with no answer: {reason}");
         return;
     }
@@ -294,6 +294,19 @@ fn our_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
+/// The uid that Linux gives, in a user namespace, for each uid that the
+/// namespace does not map: `getuid` and `SO_PEERCRED` alike. macOS has no
+/// such uid.
+fn overflow_uid() -> Option<u32> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let uid = fs::read_to_string("/proc/sys/kernel/overflowuid")
+        .ok()
+        .and_then(|uid| uid.trim().parse().ok());
+    Some(uid.unwrap_or(65534))
+}
+
 /// The uid of the process at the other end of `stream`, as the kernel saw
 /// it at the connect or the listen of that process: the process cannot
 /// choose it.
@@ -305,8 +318,24 @@ fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
 /// take part in a handoff with this process, of uid `ours`: only if it runs
 /// as the same user. A process of another user could otherwise send the
 /// browser to a page of its own, or get a code that opens this mdame.
-fn same_user(ours: u32, peer: io::Result<u32>) -> Result<(), String> {
+/// The `overflow` uid stands for any user that the namespace does not map,
+/// so it names no user, on either side.
+fn same_user(ours: u32, peer: io::Result<u32>, overflow: Option<u32>) -> Result<(), String> {
+    let unmapped = |uid| {
+        format!(
+            "the overflow uid {uid}, which stands for any user that this user \
+             namespace does not map"
+        )
+    };
     match peer {
+        _ if overflow == Some(ours) => Err(format!(
+            "the user of this process is unknown: it runs as {}",
+            unmapped(ours)
+        )),
+        Ok(peer) if overflow == Some(peer) => Err(format!(
+            "the user of its process is unknown: it runs as {}",
+            unmapped(peer)
+        )),
         Ok(peer) if peer == ours => Ok(()),
         Ok(peer) => Err(format!(
             "its process runs as the uid {peer}, not as this user, uid {ours}"
@@ -512,14 +541,33 @@ mod tests {
 
     #[test]
     fn only_a_process_of_the_same_user_takes_part_in_a_handoff() {
-        assert_eq!(same_user(1000, Ok(1000)), Ok(()));
-        // Root too: the handoff is between the processes of one user.
-        for peer in [0, 1001, 65534] {
-            let reason = same_user(1000, Ok(peer)).unwrap_err();
-            assert!(reason.contains(&format!("uid {peer},")), "{reason}");
+        for overflow in [None, Some(65534)] {
+            assert_eq!(same_user(1000, Ok(1000), overflow), Ok(()));
+            // Root too: the handoff is between the processes of one user.
+            for peer in [0, 1001] {
+                let reason = same_user(1000, Ok(peer), overflow).unwrap_err();
+                assert!(reason.contains(&format!("uid {peer},")), "{reason}");
+            }
+            let error = io::Error::other("no credentials");
+            let unknown = same_user(1000, Err(error), overflow);
+            assert!(unknown.unwrap_err().contains("no credentials"));
         }
-        let unknown = same_user(1000, Err(io::Error::other("no credentials")));
-        assert!(unknown.unwrap_err().contains("no credentials"));
+        // macOS has no overflow uid: 65534 is the uid of nobody.
+        assert_eq!(same_user(65534, Ok(65534), None), Ok(()));
+    }
+
+    /// In a user namespace, the kernel gives the overflow uid for each uid
+    /// that the namespace does not map: two such processes may be of two
+    /// users.
+    #[test]
+    fn the_overflow_uid_counts_as_an_unknown_user() {
+        let cases = [(65534, 65534), (1000, 65534), (65534, 1000)];
+        for (ours, peer) in cases {
+            let reason = same_user(ours, Ok(peer), Some(65534)).unwrap_err();
+            assert!(reason.contains("overflow uid 65534"), "{reason}");
+        }
+        let reason = same_user(4242, Ok(4242), Some(4242)).unwrap_err();
+        assert!(reason.contains("overflow uid 4242"), "{reason}");
     }
 
     #[test]

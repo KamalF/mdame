@@ -23,11 +23,11 @@ const TOKEN: &str = "token";
 /// restarts. Deleting the file locks every browser out. Gives the token and
 /// the path of its file.
 ///
-/// The folders above the state folder need no check. An account that can
-/// write in one could lead the path to a folder of its own, but mdame then
-/// writes a new token there, in a file of this user that the account cannot
-/// read. A token file that the account puts there is its own: `token_of`
-/// refuses it.
+/// mdame does not check the folders that lead to the state folder: only
+/// this user may write in them, as OpenSSH asks of the folders above
+/// `~/.ssh`. An account that can write in one can replace the state folder
+/// and get the token, as it could in 0.2.3. A token file that such an
+/// account puts there is its own: `token_of` refuses it.
 pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> {
     let path = state_dir.join(TOKEN);
     let failed = |error: io::Error| format!("{}: {}", path.display(), io_message(&error));

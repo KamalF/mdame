@@ -103,7 +103,9 @@ namespace of its own: the URL that mdame opens is on the command line of your
 browser for a moment, with a code that stands for the token. The state folder
 also holds the sockets that `--reuse` uses, and a socket gives a code too: if
 your sandbox controls Unix sockets apart from files, deny the agent those
-sockets as well. An agent in such a sandbox cannot use `--reuse`.
+sockets as well. An agent in such a sandbox cannot use `--reuse`. Only you may
+write in the folders that lead to the state folder, such as `~/.local`: an
+account that can write in one can get the token, as for OpenSSH keys.
 
 ## Usage
 

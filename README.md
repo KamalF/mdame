@@ -19,7 +19,7 @@ coding agent.
 changed block, and the status bar lists another file that changed. Then diff
 mode shows the text that you last saw.](docs/demo.gif)
 
-0.2.3 is an early release. I have used it on Linux only. The tests pass on
+0.3.0 is an early release. I have used it on Linux only. The tests pass on
 macOS too, except one that needs a Linux feature. mdame does not run on Windows.
 
 ## Install

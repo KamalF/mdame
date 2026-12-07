@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.3.0 - 2026-12-07
+
+### Added
+
+- `mdame PATH`, where a running mdame already serves `PATH`, opens a new tab
+  on that mdame, then exits: no second server starts. A mdame serves its
+  folder and each file in it, at any depth, and answers only the commands of
+  the same user. With `-p`, `-H` or `--read-only`, mdame always starts a new
+  server.
+- `--reuse` fails if no running mdame serves `PATH`, so that an agent can show
+  you a file without a server that outlives its command.
+- `--read-only` refuses every change to the files, and the page offers no
+  editor and no new file.
+- `n` creates a file, in the folder of the row of the sidebar that has the
+  focus, or else in the folder of the open file.
+- `q` copies the lines that you select as a markdown quote, with the path and
+  the line numbers, such as `docs/plan.md:3-4`, to paste into an agent.
+- A `[keys]` table in `config.toml` changes the keys of the page. The shortcut
+  help and the tooltips name the keys that you chose.
+- View options turns on Vim keys in the editor. `:w` saves, `:q` closes the
+  editor, and `:wq` and `:x` save, then close.
+
+### Changed
+
+- `e` opens the editor at the place of the view, and Esc shows the view at the
+  place of the editor.
+- When a bad ignore file at or above the folder empties the tree, the page
+  names that file and says why.
+- `mdame --help` names the default port and address.
+
+### Fixed
+
+- On macOS, when another program renames the open file, the tab and the editor
+  follow it. The editor keeps your unsaved edits and the undo history.
+- The content of a closed `<details>` no longer moves the editor's preview,
+  the highlight of the outline or the change bars, as if the block were open.
+- Text that you type while a pasted or dropped image uploads now stays: its
+  link replaces only the selection, or goes at the cursor. The links of two
+  pastes come in the order of the pastes. The error of a failed paste goes
+  away after a paste or a save that succeeds.
+
+### Security
+
+- mdame closes a connection that sends no request within 10 s, or that stays
+  idle for 10 s: a program can no longer hold connections open for good.
+- A FIFO put in place of a file after mdame checked it no longer blocks the
+  view, a save, the search or the revisions: mdame refuses it at once.
+- On Linux, live updates no longer follow a link that replaced a folder: a
+  link to a mount that does not answer cannot block them.
+- mdame opens the token file once, without following a link, and checks that
+  same file. As with a file that others can read, it refuses a token file of
+  another account, a link and a FIFO: the token then lasts one run, with a
+  warning.
+- Only you may write in the folders that lead to the state folder, such as
+  `~/.local`: an account that can write in one can get the token. This was
+  already so in 0.2.3.
+
 ## 0.2.3 - 2026-11-19
 
 ### Fixed

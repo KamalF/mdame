@@ -1,42 +1,98 @@
 //! The token of the loopback URL, kept in the state folder so that tabs
 //! keep their cookie when mdame restarts.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use rustix::fs::OFlags;
+use rustix::io::Errno;
 
 use crate::app::hex;
-use crate::config;
+use crate::error::io_message;
+use crate::safe_path::{make_private, private_folder};
+
+/// The name of the token file in the state folder.
+const TOKEN: &str = "token";
 
 /// Loopback needs the token too: a program in a sandbox that shares the
 /// network, such as a coding agent, could otherwise write any file through
-/// mdame. The token is kept in `path`, which only the owner can read, so
-/// that tabs keep their cookie when mdame restarts. Deleting the file locks
-/// every browser out.
-pub(crate) fn kept_token(state_dir: &Path, path: &Path) -> io::Result<String> {
-    match fs::read_to_string(path) {
-        Ok(_) if fs::metadata(path)?.permissions().mode() & 0o077 != 0 => {
-            // Others may have read it already: only a new token is safe.
-            return Err(io::Error::new(
-                ErrorKind::PermissionDenied,
-                "delete this file, then start mdame again: others can read it",
-            ));
-        }
-        Ok(token) => return checked_token(token),
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+/// mdame. The token is kept in the file `token` of the state folder, which
+/// only the owner can read, so that tabs keep their cookie when mdame
+/// restarts. Deleting the file locks every browser out. Gives the token and
+/// the real path of its file.
+///
+/// The state folder must pass the checks of the handoff: otherwise another
+/// account could swap it for a folder of its own, with a token that it
+/// knows, between two uses of the path.
+pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> {
+    let dir = private_folder(state_dir, None)?;
+    let path = dir.join(TOKEN);
+    let failed = |error: io::Error| format!("{}: {}", path.display(), io_message(&error));
+    match read_token(&path) {
+        Ok(token) => return Ok((token, path)),
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
         Err(_) => {}
     }
-    config::private_folder(state_dir)?;
-    let token = new_token().map_err(io::Error::other)?;
-    match write_token(path, &token, |temp, path| fs::hard_link(temp, path)) {
-        Ok(()) => Ok(token),
+    make_private(&dir)?;
+    let token = new_token().map_err(|error| failed(io::Error::other(error)))?;
+    let token = match write_token(&path, &token, |temp, path| fs::hard_link(temp, path)) {
+        Ok(()) => token,
         // Another start made it first.
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            checked_token(fs::read_to_string(path)?)
+            read_token(&path).map_err(failed)?
         }
-        Err(error) => Err(error),
+        Err(error) => return Err(failed(error)),
+    };
+    Ok((token, path))
+}
+
+/// The token of the file at `path`, opened once: a check by path, then a
+/// read by path, could each find another file.
+fn read_token(path: &Path) -> io::Result<String> {
+    let file = OpenOptions::new()
+        .read(true)
+        // A FIFO would block the open until a writer comes.
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(code) if code == Errno::LOOP.raw_os_error() => io::Error::new(
+                ErrorKind::InvalidData,
+                "delete this link, then start mdame again: the token must be a file",
+            ),
+            _ => error,
+        })?;
+    token_of(file)
+}
+
+/// The token of the open `file`: a private regular file of this account.
+fn token_of(file: File) -> io::Result<String> {
+    let refused = |kind, why| Err(io::Error::new(kind, why));
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return refused(
+            ErrorKind::InvalidData,
+            "delete it, then start mdame again: it is not a file",
+        );
     }
+    if metadata.uid() != rustix::process::getuid().as_raw() {
+        return refused(
+            ErrorKind::PermissionDenied,
+            "delete this file, then start mdame again: it belongs to another account",
+        );
+    }
+    if metadata.mode() & 0o077 != 0 {
+        // Others may have read it already: only a new token is safe.
+        return refused(
+            ErrorKind::PermissionDenied,
+            "delete this file, then start mdame again: others can read it",
+        );
+    }
+    let mut bytes = Vec::new();
+    // One byte past a token tells a longer file.
+    file.take(33).read_to_end(&mut bytes)?;
+    checked_token(String::from_utf8(bytes).unwrap_or_default())
 }
 
 fn checked_token(token: String) -> io::Result<String> {
@@ -84,33 +140,51 @@ pub(crate) fn new_token() -> Result<String, getrandom::Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
     use super::*;
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+    }
 
     #[test]
     fn the_token_is_kept_for_the_next_start() {
         let dir = crate::workspace::tempdir();
         let state = dir.path().join("state");
-        let path = state.join("token");
-        let first = kept_token(&state, &path).unwrap();
+        let (first, path) = kept_token(&state).unwrap();
 
-        assert_eq!(kept_token(&state, &path).unwrap(), first);
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        let mode = fs::metadata(&state).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        assert_eq!(path, state.canonicalize().unwrap().join(TOKEN));
+        assert_eq!(kept_token(&state).unwrap().0, first);
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&state), 0o700);
+    }
+
+    #[test]
+    fn the_state_folder_is_private_before_the_token_goes_in_it() {
+        let dir = crate::workspace::tempdir();
+        let state = dir.path().join("state");
+        fs::create_dir(&state).unwrap();
+        chmod(&state, 0o755);
+
+        kept_token(&state).unwrap();
+        assert_eq!(mode(&state), 0o700);
     }
 
     #[test]
     fn two_starts_at_once_get_the_same_token() {
         for _ in 0..100 {
             let dir = crate::workspace::tempdir();
-            let path = dir.path().join("token");
             let barrier = std::sync::Barrier::new(2);
             let tokens = std::thread::scope(|scope| {
                 let starts = [(); 2].map(|()| {
                     scope.spawn(|| {
                         barrier.wait();
-                        kept_token(dir.path(), &path).unwrap()
+                        kept_token(dir.path()).unwrap().0
                     })
                 });
                 starts.map(|start| start.join().unwrap())
@@ -122,12 +196,11 @@ mod tests {
     #[test]
     fn a_token_file_that_others_can_read_is_refused() {
         let dir = crate::workspace::tempdir();
-        let path = dir.path().join("token");
-        kept_token(dir.path(), &path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let (_, path) = kept_token(dir.path()).unwrap();
+        chmod(&path, 0o644);
 
-        let error = kept_token(dir.path(), &path).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        let error = kept_token(dir.path()).unwrap_err();
+        assert!(error.ends_with(": others can read it"), "{error}");
     }
 
     #[test]
@@ -135,26 +208,130 @@ mod tests {
         let cases = ["", "secret", "0123456789abcdef0123456789abcdeg"];
         for content in cases {
             let dir = crate::workspace::tempdir();
-            let path = dir.path().join("token");
+            let path = dir.path().join(TOKEN);
             fs::write(&path, content).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            chmod(&path, 0o600);
 
-            let error = kept_token(dir.path(), &path).unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::InvalidData, "{content}");
+            let error = kept_token(dir.path()).unwrap_err();
+            assert!(error.ends_with(": it holds no token"), "{content}: {error}");
         }
+    }
+
+    #[test]
+    fn a_link_or_a_fifo_in_place_of_the_token_file_is_refused() {
+        let dir = crate::workspace::tempdir();
+        let (token, path) = kept_token(dir.path()).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::rename(&path, &elsewhere).unwrap();
+        symlink(&elsewhere, &path).unwrap();
+        let error = kept_token(dir.path()).unwrap_err();
+        assert!(error.contains("delete this link"), "{error}");
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), token);
+
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        chmod(&path, 0o600);
+        let error = kept_token(dir.path()).unwrap_err();
+        assert!(error.ends_with(": it is not a file"), "{error}");
+    }
+
+    /// Another account that can write in a folder above could swap the
+    /// state folder between two uses of its path: mdame keeps no token
+    /// there, and says which folder to fix.
+    #[test]
+    fn no_token_is_kept_under_a_folder_that_others_can_write_in() {
+        let dir = crate::workspace::tempdir();
+        let open = dir.path().canonicalize().unwrap().join("open");
+        fs::create_dir(&open).unwrap();
+        chmod(&open, 0o777);
+        let state = open.join("mdame");
+
+        let error = kept_token(&state).unwrap_err();
+        let shown = open.display();
+        assert!(
+            error.starts_with(&format!("others can write in {shown}, ")),
+            "{error}"
+        );
+        assert!(error.ends_with(&format!("chmod go-w {shown}")), "{error}");
+        assert!(!state.exists());
+    }
+
+    /// The checks and the read go to the file that `read_token` opened,
+    /// whatever file takes its name meanwhile.
+    #[test]
+    fn the_checks_go_to_the_open_file() {
+        let dir = crate::workspace::tempdir();
+        let path = dir.path().join(TOKEN);
+        let put = |mode| {
+            let (token, temp) = (new_token().unwrap(), dir.path().join("temp"));
+            fs::write(&temp, &token).unwrap();
+            chmod(&temp, mode);
+            fs::rename(&temp, &path).unwrap();
+            token
+        };
+        let private = put(0o600);
+        let file = File::open(&path).unwrap();
+        put(0o644);
+        assert_eq!(token_of(file).unwrap(), private);
+
+        let file = File::open(&path).unwrap();
+        put(0o600);
+        let error = token_of(file).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
 
     #[test]
     fn a_new_token_replaces_the_kept_one() {
         let dir = crate::workspace::tempdir();
-        let path = dir.path().join("token");
-        kept_token(dir.path(), &path).unwrap();
+        let (_, path) = kept_token(dir.path()).unwrap();
 
         let token = new_token().unwrap();
         write_token(&path, &token, |temp, path| fs::rename(temp, path)).unwrap();
-        assert_eq!(kept_token(dir.path(), &path).unwrap(), token);
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(kept_token(dir.path()).unwrap().0, token);
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    /// A link on the way to the state folder may flip between the read of
+    /// the file and its check: the token must come from the file that
+    /// passed the check. Here the link flips between a state folder with a
+    /// private token and one whose token others can read.
+    #[test]
+    fn the_token_comes_from_the_file_that_passed_the_check() {
+        let dir = crate::workspace::tempdir();
+        let root = dir.path().canonicalize().unwrap();
+        let tokens = [("private", 0o600), ("open", 0o644)].map(|(side, mode)| {
+            let state = root.join(side).join("mdame");
+            fs::create_dir_all(&state).unwrap();
+            chmod(&state, 0o700);
+            let token = new_token().unwrap();
+            fs::write(state.join(TOKEN), &token).unwrap();
+            chmod(&state.join(TOKEN), mode);
+            token
+        });
+        let link = root.join("link");
+        symlink(root.join("private"), &link).unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let state = link.join("mdame");
+        let taken = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for side in ["open", "private"].iter().cycle() {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let new = root.join("link.new");
+                    let _ = fs::remove_file(&new);
+                    symlink(root.join(side), &new).unwrap();
+                    fs::rename(&new, &link).unwrap();
+                }
+            });
+            let taken = (0..2000)
+                .filter(|_| kept_token(&state).is_ok_and(|(token, _)| token == tokens[1]))
+                .count();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            taken
+        });
+        assert_eq!(taken, 0, "the token that others can read was taken");
     }
 
     #[test]

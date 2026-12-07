@@ -3,7 +3,7 @@
 
 use std::fs::{self, Metadata, Permissions};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::error::io_message;
@@ -13,6 +13,13 @@ use crate::error::io_message;
 enum Open {
     Owner,
     Writable,
+}
+
+/// What `check` found: the real path of a folder, or the real path that it
+/// would have, where a folder on the way is missing.
+enum Found {
+    Exists(PathBuf),
+    Missing(PathBuf),
 }
 
 /// The real path of the folder `name` in the state folder `state_dir`, once
@@ -27,41 +34,110 @@ enum Open {
 /// `name`. The caller uses the real path, which no link in a folder outside
 /// this check can change.
 pub fn private_real_path(state_dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
-    let failed =
-        |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
+    Ok(match check(&real_state_dir(state_dir)?, Some(name))? {
+        Found::Exists(dir) => Some(dir),
+        Found::Missing(_) => None,
+    })
+}
+
+/// The real path of the folder `name` in the state folder `state_dir`, or
+/// of the state folder itself, checked as `private_real_path` does. The
+/// folders that are missing are made 0700 under the real path that the
+/// check gave, not under a name that a link could lead elsewhere, then
+/// checked again. In a folder with the sticky bit, another account may make
+/// a missing folder first, as a folder or a link of its own: the second
+/// check refuses it.
+pub fn private_folder(state_dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
+    let state_dir = real_state_dir(state_dir)?;
+    let missing = match check(&state_dir, name)? {
+        Found::Exists(dir) => return Ok(dir),
+        Found::Missing(dir) => dir,
+    };
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&missing)
+        .map_err(|error| failed(&missing, error))?;
+    match check(&state_dir, name)? {
+        Found::Exists(dir) => Ok(dir),
+        Found::Missing(dir) => Err(format!("{}: gone", dir.display())),
+    }
+}
+
+/// The real path of the folder above `state_dir`, then the name of the
+/// state folder.
+fn real_state_dir(state_dir: &Path) -> Result<PathBuf, String> {
     let (Some(above), Some(state_name)) = (state_dir.parent(), state_dir.file_name()) else {
         return Err(format!("{}: not a folder in a folder", state_dir.display()));
     };
-    let above = match fs::canonicalize(above) {
-        Ok(real) => real,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(failed(above, error)),
-    };
+    Ok(real_path(above)
+        .map_err(|error| failed(above, error))?
+        .join(state_name))
+}
+
+/// The real path of `path`: that of its deepest folder that exists, then
+/// the names of the folders that are missing.
+fn real_path(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let (Some(above), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(error);
+            };
+            Ok(real_path(above)?.join(name))
+        }
+        real => real,
+    }
+}
+
+/// Checks each folder of `state_dir`, a real path that `real_state_dir`
+/// gave, and `name` in it: see `private_real_path`.
+fn check(state_dir: &Path, name: Option<&str>) -> Result<Found, String> {
     let uid = rustix::process::getuid().as_raw();
     let outsider = outsider_uid();
-    for folder in above.ancestors() {
-        let metadata = fs::symlink_metadata(folder).map_err(|error| failed(folder, error))?;
-        if let Some(reason) = folder_above(folder, &metadata, uid, outsider) {
-            return Err(reason);
-        }
-    }
-    let state_dir = above.join(state_name);
-    let dir = state_dir.join(name);
-    for own in [&state_dir, &dir] {
-        match fs::symlink_metadata(own) {
+    let mut missing = false;
+    for folder in state_dir.ancestors().skip(1) {
+        match fs::symlink_metadata(folder) {
             Ok(metadata) => {
-                if let Some(reason) = own_folder(own, &metadata, uid) {
+                if let Some(reason) = folder_above(folder, &metadata, uid, outsider) {
                     return Err(reason);
                 }
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(failed(own, error)),
+            Err(error) if error.kind() == ErrorKind::NotFound => missing = true,
+            Err(error) => return Err(failed(folder, error)),
         }
     }
-    Ok(Some(dir))
+    let own = [
+        Some(state_dir.to_path_buf()),
+        name.map(|name| state_dir.join(name)),
+    ];
+    let mut dir = state_dir.to_path_buf();
+    for own in own.into_iter().flatten() {
+        if !missing {
+            match fs::symlink_metadata(&own) {
+                Ok(metadata) => {
+                    if let Some(reason) = own_folder(&own, &metadata, uid) {
+                        return Err(reason);
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => missing = true,
+                Err(error) => return Err(failed(&own, error)),
+            }
+        }
+        dir = own;
+    }
+    Ok(if missing {
+        Found::Missing(dir)
+    } else {
+        Found::Exists(dir)
+    })
 }
 
-/// Makes `dir`, a real path that `private_real_path` gave, a folder that
+fn failed(path: &Path, error: io::Error) -> String {
+    format!("{}: {}", path.display(), io_message(&error))
+}
+
+/// Makes `dir`, a real path that `private_real_path` or `private_folder`
+/// gave, a folder that
 /// no group or other account can enter, then checks it: a file system that
 /// ignores chmod keeps the mode that it had.
 pub fn make_private(dir: &Path) -> Result<(), String> {

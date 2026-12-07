@@ -10,8 +10,8 @@ use rustix::fs::OFlags;
 use rustix::io::Errno;
 
 use crate::app::hex;
+use crate::config::private_folder;
 use crate::error::io_message;
-use crate::safe_path::{make_private, private_folder};
 
 /// The name of the token file in the state folder.
 const TOKEN: &str = "token";
@@ -21,21 +21,22 @@ const TOKEN: &str = "token";
 /// mdame. The token is kept in the file `token` of the state folder, which
 /// only the owner can read, so that tabs keep their cookie when mdame
 /// restarts. Deleting the file locks every browser out. Gives the token and
-/// the real path of its file.
+/// the path of its file.
 ///
-/// The state folder must pass the checks of the handoff: otherwise another
-/// account could swap it for a folder of its own, with a token that it
-/// knows, between two uses of the path.
+/// The folders above the state folder need no check. An account that can
+/// write in one could lead the path to a folder of its own, but mdame then
+/// writes a new token there, in a file of this user that the account cannot
+/// read. A token file that the account puts there is its own: `token_of`
+/// refuses it.
 pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> {
-    let dir = private_folder(state_dir, None)?;
-    let path = dir.join(TOKEN);
+    let path = state_dir.join(TOKEN);
     let failed = |error: io::Error| format!("{}: {}", path.display(), io_message(&error));
     match read_token(&path) {
         Ok(token) => return Ok((token, path)),
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
         Err(_) => {}
     }
-    make_private(&dir)?;
+    private_folder(state_dir)?;
     let token = new_token().map_err(|error| failed(io::Error::other(error)))?;
     let token = match write_token(&path, &token, |temp, path| fs::hard_link(temp, path)) {
         Ok(()) => token,
@@ -143,7 +144,6 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
-    use crate::private_group::{group_name, is_private_group};
 
     fn chmod(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -159,7 +159,7 @@ mod tests {
         let state = dir.path().join("state");
         let (first, path) = kept_token(&state).unwrap();
 
-        assert_eq!(path, state.canonicalize().unwrap().join(TOKEN));
+        assert_eq!(path, state.join(TOKEN));
         assert_eq!(kept_token(&state).unwrap().0, first);
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&state), 0o700);
@@ -237,47 +237,20 @@ mod tests {
         assert!(error.ends_with(": it is not a file"), "{error}");
     }
 
-    /// Another account that can write in a folder above could swap the
-    /// state folder between two uses of its path: mdame keeps no token
-    /// there, and says which folder to fix.
+    /// A folder above that others can write in keeps the token: see
+    /// `kept_token`. With a umask of 002, `mkdir -p ~/.local/bin` leaves
+    /// `~/.local` at 0775, and with a umask of 000 at 0777.
     #[test]
-    fn no_token_is_kept_under_a_folder_that_others_can_write_in() {
-        let dir = crate::workspace::tempdir();
-        let open = dir.path().canonicalize().unwrap().join("open");
-        fs::create_dir(&open).unwrap();
-        chmod(&open, 0o777);
-        let state = open.join("mdame");
+    fn the_token_is_kept_under_a_folder_that_others_can_write_in() {
+        for mode in [0o775, 0o777] {
+            let dir = crate::workspace::tempdir();
+            let above = dir.path().join("local");
+            fs::create_dir(&above).unwrap();
+            chmod(&above, mode);
+            let state = above.join("mdame");
 
-        let error = kept_token(&state).unwrap_err();
-        let shown = open.display();
-        assert!(
-            error.starts_with(&format!("others can write in {shown}, ")),
-            "{error}"
-        );
-        assert!(error.ends_with(&format!("chmod go-w {shown}")), "{error}");
-        assert!(!state.exists());
-    }
-
-    /// With a umask of 002, as Debian and Ubuntu set for an account with a
-    /// user private group, `mkdir -p ~/.local/bin` leaves `~/.local` at
-    /// 0775. Only the account is in such a group: the token is kept.
-    #[test]
-    fn the_token_is_kept_under_a_folder_that_only_the_private_group_can_write_in() {
-        let dir = crate::workspace::tempdir();
-        let above = dir.path().canonicalize().unwrap().join("local");
-        fs::create_dir(&above).unwrap();
-        chmod(&above, 0o775);
-        let state = above.join("mdame");
-        let gid = fs::metadata(&above).unwrap().gid();
-
-        let kept = kept_token(&state);
-        if is_private_group(gid) {
-            let (token, _) = kept.unwrap();
-            assert_eq!(kept_token(&state).unwrap().0, token);
-        } else {
-            let error = kept.unwrap_err();
-            let group = format!("the group {} can write in ", group_name(gid));
-            assert!(error.starts_with(&group), "{error}");
+            let (token, _) = kept_token(&state).unwrap();
+            assert_eq!(kept_token(&state).unwrap().0, token, "{mode:o}");
         }
     }
 

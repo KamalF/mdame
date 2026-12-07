@@ -1,17 +1,17 @@
 //! The handoff: `mdame <path>`, where a running mdame serves that path,
 //! opens a tab on that mdame instead of a second server.
 //!
-//! Each mdame on loopback listens on a Unix socket in the private state
-//! folder, not on its TCP port: a request there would have to carry the
-//! token, and a port that another program holds now would get it. Only the
-//! same user can reach the folder, and only a mdame makes a socket there:
-//! both sides check that no other account can write in it, or replace it
-//! through a folder above.
+//! Each mdame on loopback listens on a Unix socket in the state folder,
+//! not on its TCP port: a request there would have to carry the token, and
+//! a port that another program holds now would get it. Each side takes the
+//! other only if the kernel says that it runs as the same user: the rights
+//! of a folder on the way may let another account put a socket there, or
+//! connect to one.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -22,8 +22,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
 use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
+use crate::config::make_private;
 use crate::error::io_message;
-use crate::safe_path::{make_private, private_folder, private_real_path};
 use crate::token::new_token;
 use crate::workspace::in_git_or_mdame;
 
@@ -77,17 +77,9 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
     let print = args.no_open || !app::can_show_browser();
-    match find(state_dir, &path, print).await {
-        Ok(Some(url)) => {
-            show(&url, &path, print, args.no_open);
-            return Ok(true);
-        }
-        Ok(None) => {}
-        Err(reason) if args.reuse => return Err(format!("no handoff: {reason}")),
-        Err(reason) => {
-            tracing::warn!("this command starts a new mdame: {reason}");
-            return Ok(false);
-        }
+    if let Some(url) = find(state_dir, &path, print).await {
+        show(&url, &path, print, args.no_open);
+        return Ok(true);
     }
     if !args.reuse {
         return Ok(false);
@@ -127,22 +119,21 @@ fn origin(url: &str) -> &str {
 
 /// Asks each running mdame for a URL that opens `path`: the first that
 /// serves it answers. `print` says that the command prints the URL.
-pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Result<Option<String>, String> {
+pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Option<String> {
     let Some(path) = path.to_str() else {
         tracing::debug!("no handoff: the path is not UTF-8");
-        return Ok(None);
+        return None;
     };
-    // Another account could otherwise put a socket of its own there, and
-    // each command would send it a path, then open the URL that it answers.
-    let Some(instances) = private_real_path(state_dir, INSTANCES)? else {
-        return Ok(None);
-    };
-    for (port, socket) in sockets(&instances) {
+    for (port, socket) in sockets(&state_dir.join(INSTANCES)) {
         let shown = socket.display();
         match ask(&socket, path, print).await {
-            Ok(Reply::Url(url)) if is_url_of(port, &url) => return Ok(Some(url)),
+            Ok(Reply::Url(url)) if is_url_of(port, &url) => return Some(url),
             Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of that mdame: {url}"),
             Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
+            // It may belong to a live process of another user: it stays.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                tracing::warn!("{shown}: skipped: {}", io_message(&error));
+            }
             // No mdame listens there any more: it stopped without removing
             // the file, after a crash or a Ctrl+C.
             Err(error)
@@ -157,7 +148,7 @@ pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Result<Option<S
             Err(error) => tracing::debug!("{shown}: {}", io_message(&error)),
         }
     }
-    Ok(None)
+    None
 }
 
 /// Whether `url` is a page of the mdame on `port`. A page on another port
@@ -169,14 +160,20 @@ fn is_url_of(port: u16, url: &str) -> bool {
         .any(|host| url.starts_with(&format!("http://{host}:{port}/")))
 }
 
-/// The sockets of `dir`, with their ports, by port.
+/// The sockets of `dir`, with their ports, by port. Only sockets: a link
+/// on the way may lead `dir` to a folder of the user's files, and a stale
+/// socket gets removed.
 fn sockets(dir: &Path) -> Vec<(u16, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut sockets: Vec<(u16, PathBuf)> = entries
         .filter_map(|entry| {
-            let name = entry.ok()?.file_name();
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_socket() {
+                return None;
+            }
+            let name = entry.file_name();
             let port = name.to_str()?.strip_suffix(".sock")?.parse().ok()?;
             let path = dir.join(name);
             fits(&path).then_some((port, path))
@@ -197,10 +194,13 @@ fn fits(socket: &Path) -> bool {
     fits
 }
 
-/// Sends one request to the mdame of `socket`.
+/// Sends one request to the mdame of `socket`. A process of another user
+/// there gets nothing, and its answer is never read.
 pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
     timeout(CLIENT_WAIT, async {
         let mut stream = UnixStream::connect(socket).await?;
+        same_user(our_uid(), peer_uid(&stream))
+            .map_err(|reason| io::Error::new(ErrorKind::PermissionDenied, reason))?;
         let request = Request {
             path: path.into(),
             print,
@@ -213,7 +213,7 @@ pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
 }
 
 /// Listens on `<state folder>/instances/<port>.sock`, for the commands
-/// that hand a path to this mdame. Gives the real path of the socket.
+/// that hand a path to this mdame. Gives the path of the socket.
 pub fn listen(state_dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
     match bind(state_dir, app.addr.port()) {
         Ok(Some((listener, socket))) => {
@@ -232,16 +232,28 @@ pub fn listen(state_dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
 fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, String> {
     let failed =
         |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
-    let real = private_folder(state_dir, Some(INSTANCES))?;
-    // `instances/` may be older than this mdame, and open to a group.
-    make_private(&real)?;
-    let socket = real.join(format!("{port}.sock"));
+    let instances = state_dir.join(INSTANCES);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&instances)
+        .map_err(|error| failed(&instances, error))?;
+    // The check of the user of each connection keeps other users out.
+    // Private folders also hide the ports from them. The folders may be
+    // older than this mdame, and open to a group.
+    for dir in [state_dir, instances.as_path()] {
+        if let Err(reason) = make_private(dir) {
+            tracing::warn!("handoff: {reason}");
+        }
+    }
+    let socket = instances.join(format!("{port}.sock"));
     if !fits(&socket) {
         return Ok(None);
     }
     // The bind of the TCP port proves that no other mdame holds that port:
-    // a file of the same name is stale.
-    if let Err(error) = fs::remove_file(&socket)
+    // a socket of the same name is stale. Another file makes the bind fail.
+    if fs::symlink_metadata(&socket).is_ok_and(|metadata| metadata.file_type().is_socket())
+        && let Err(error) = fs::remove_file(&socket)
         && error.kind() != ErrorKind::NotFound
     {
         return Err(failed(&socket, error));
@@ -249,8 +261,9 @@ fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, 
     let listener = UnixListener::bind(&socket).map_err(|error| failed(&socket, error))?;
     // A connect needs the right to write in the socket, which a umask of
     // 002 or 000 gives to a group or to others.
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
-        .map_err(|error| failed(&socket, error))?;
+    if let Err(error) = fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)) {
+        tracing::warn!("handoff: {}", failed(&socket, error));
+    }
     Ok(Some((listener, socket)))
 }
 
@@ -270,6 +283,12 @@ async fn accept(listener: UnixListener, app: Arc<AppState>) {
 }
 
 async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
+    // The folder and the socket keep other users out, unless their rights
+    // changed. Root gets past them in any case.
+    if let Err(reason) = same_user(our_uid(), peer_uid(&stream)) {
+        tracing::warn!("handoff: closed a connection with no answer: {reason}");
+        return;
+    }
     let reply = match timeout(SERVER_WAIT, read_line(&mut stream)).await {
         Ok(Ok(line)) => reply(&app, &line).await,
         Ok(Err(error)) => Reply::Refused(io_message(&error)),
@@ -277,6 +296,34 @@ async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
     };
     // A client that went away needs no answer.
     let _ = timeout(SERVER_WAIT, stream.write_all(&json_line(&reply))).await;
+}
+
+fn our_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+
+/// The uid of the process at the other end of `stream`, as the kernel saw
+/// it at the connect or the listen of that process: the process cannot
+/// choose it.
+fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    stream.peer_cred().map(|cred| cred.uid())
+}
+
+/// Whether the process at the other end of a socket, of uid `peer`, may
+/// take part in a handoff with this process, of uid `ours`: only if it runs
+/// as the same user. A process of another user could otherwise send the
+/// browser to a page of its own, or get a code that opens this mdame.
+fn same_user(ours: u32, peer: io::Result<u32>) -> Result<(), String> {
+    match peer {
+        Ok(peer) if peer == ours => Ok(()),
+        Ok(peer) => Err(format!(
+            "its process runs as the uid {peer}, not as this user, uid {ours}"
+        )),
+        Err(error) => Err(format!(
+            "the user of its process is unknown: {}",
+            io_message(&error)
+        )),
+    }
 }
 
 /// `value` as one line of JSON.
@@ -469,6 +516,18 @@ mod tests {
         assert_eq!(json, r#"{"url":"http://127.0.0.1:4891/?c=x"}"#);
         let refused = serde_json::to_string(&Reply::Refused("no".into())).unwrap();
         assert_eq!(refused, r#"{"refused":"no"}"#);
+    }
+
+    #[test]
+    fn only_a_process_of_the_same_user_takes_part_in_a_handoff() {
+        assert_eq!(same_user(1000, Ok(1000)), Ok(()));
+        // Root too: the handoff is between the processes of one user.
+        for peer in [0, 1001, 65534] {
+            let reason = same_user(1000, Ok(peer)).unwrap_err();
+            assert!(reason.contains(&format!("uid {peer},")), "{reason}");
+        }
+        let unknown = same_user(1000, Err(io::Error::other("no credentials")));
+        assert!(unknown.unwrap_err().contains("no credentials"));
     }
 
     #[test]

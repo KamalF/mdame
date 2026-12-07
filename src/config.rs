@@ -1,6 +1,7 @@
 use std::ffi::OsString;
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, Permissions};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -55,6 +56,32 @@ pub fn state_dir() -> Option<PathBuf> {
         std::env::home_dir(),
         ".local/state",
     )
+}
+
+/// Makes `dir`, and each missing folder on the way to it, a folder that
+/// only its owner can enter, as `make_private` does.
+pub fn private_folder(dir: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|error| format!("{}: {}", dir.display(), io_message(&error)))?;
+    make_private(dir)
+}
+
+/// Makes `dir` a folder that only its owner can enter, even if it was not,
+/// then checks it: a file system that ignores chmod keeps the mode that it
+/// had.
+pub fn make_private(dir: &Path) -> Result<(), String> {
+    let failed = |error: io::Error| format!("{}: {}", dir.display(), io_message(&error));
+    fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(failed)?;
+    if fs::metadata(dir).map_err(failed)?.mode() & 0o077 != 0 {
+        let shown = dir.display();
+        return Err(format!(
+            "others can still enter {shown} after chmod 700: set XDG_STATE_HOME to a folder on a disk that keeps the rights of files"
+        ));
+    }
+    Ok(())
 }
 
 /// The XDG spec says to ignore a relative or empty value, and fall back.

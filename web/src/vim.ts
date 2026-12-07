@@ -1,4 +1,4 @@
-import { Compartment, type Extension } from "@codemirror/state";
+import { Compartment, type EditorState, type Extension } from "@codemirror/state";
 import { type EditorView, ViewPlugin } from "@codemirror/view";
 import { load, store } from "./storage.ts";
 
@@ -28,6 +28,13 @@ export function setVimCommands(given: VimCommands) {
   commands = given;
 }
 
+let failed: (reason: string) => void = () => {};
+
+/** Where the editor shows why the code of vim mode did not load. */
+export function onVimFailure(report: (reason: string) => void) {
+  failed = report;
+}
+
 /** The code of vim mode loads at its first use: most users never turn it
  * on. */
 function loadVim(): Promise<Extension> {
@@ -54,6 +61,12 @@ function chosen(): Extension {
   return vimOn() && loaded ? loaded : [];
 }
 
+/** Whether vim mode runs in `state`: its code may have failed to load, or
+ * not loaded yet. */
+export function vimApplied(state: EditorState): boolean {
+  return loaded !== undefined && compartment.get(state) === loaded;
+}
+
 function apply(view: EditorView) {
   view.dispatch({ effects: compartment.reconfigure(chosen()) });
 }
@@ -66,9 +79,10 @@ export function vimMode(): Extension {
     ViewPlugin.define((view) => {
       views.add(view);
       if (vimOn() && !loaded) {
+        const reason = "Open the editor again once mdame is back: the code of Vim keys did not load.";
         loadVim().then(
           () => views.has(view) && apply(view),
-          () => {},
+          () => views.has(view) && failed(reason),
         );
       }
       return { destroy: () => views.delete(view) };
@@ -76,8 +90,17 @@ export function vimMode(): Extension {
   ];
 }
 
+/** Turns vim mode on or off. If its code fails to load, the choice stays
+ * off. */
 export async function chooseVim(on: boolean) {
+  if (on) {
+    try {
+      await loadVim();
+    } catch {
+      failed("Turn on Vim keys again once mdame is back: their code did not load.");
+      return;
+    }
+  }
   store(KEY, on);
-  if (on) await loadVim();
   for (const view of views) apply(view);
 }

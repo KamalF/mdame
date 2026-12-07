@@ -8,25 +8,41 @@ export function blockFor(article: Element | null, line: number): HTMLElement | u
   return elements[blockAt(blocks, line)];
 }
 
-/** The source line of the first block whose top is in the view of
- * `pane`. Inside the last block, where no block starts in the view, the
- * line of the innermost block that holds the top edge. None at the top of
- * the view, where front matter shows, and for a file with no block. */
+/** The box of a block on screen, or none for a block that does not show. */
+export type Box = { top: number; bottom: number } | undefined;
+
+/** The index of the block for the top of a view that shows from `edge`
+ * down to `end`: the first block whose top is in the view, or else the
+ * innermost block that holds `edge`, as inside a block taller than the
+ * view. -1 if none. `box` gives the box of each of the `count` blocks, in
+ * the order of the source: an outer block comes before the blocks in it. */
+export function topBlock(count: number, box: (index: number) => Box, edge: number, end: number): number {
+  for (let index = 0; index < count; index++) {
+    const shown = box(index);
+    if (shown && shown.top >= edge && shown.top < end) return index;
+  }
+  for (let index = count - 1; index >= 0; index--) {
+    const shown = box(index);
+    if (shown && shown.top < edge && shown.bottom > edge) return index;
+  }
+  return -1;
+}
+
+/** The source line of the block at the top of the view of `pane`, as
+ * `topBlock` takes it. None at the top of the view, where front matter
+ * shows, and for a file with no block. */
 export function viewTopLine(pane: HTMLElement): number | undefined {
   if (pane.scrollTop === 0) return undefined;
   const { blocks, elements } = blocksOf(pane.querySelector(":scope > article"));
+  const view = pane.getBoundingClientRect();
+  const box = (index: number) => {
+    const element = elements[index];
+    return element.checkVisibility() ? element.getBoundingClientRect() : undefined;
+  };
   // 1 px up: a block scrolled to the top may start a fraction of a pixel
   // above the edge.
-  const edge = pane.getBoundingClientRect().top - 1;
-  const index = elements.findIndex(
-    (element) => element.checkVisibility() && element.getBoundingClientRect().top >= edge,
-  );
-  if (index !== -1) return blocks[index].start;
-  const holder = elements.findLastIndex((element) => {
-    const { top, bottom } = element.getBoundingClientRect();
-    return element.checkVisibility() && top < edge && bottom > edge;
-  });
-  return holder === -1 ? undefined : blocks[holder].start;
+  const index = topBlock(elements.length, box, view.top - 1, view.bottom);
+  return index === -1 ? undefined : blocks[index].start;
 }
 
 /** Scrolls `pane` so that the block that holds source line `line` is at

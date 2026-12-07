@@ -7,12 +7,20 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::error::io_message;
+use crate::private_group::{group_name, is_private_group};
 
 /// Why another account could replace a folder in a folder above.
 #[derive(Debug, PartialEq)]
 enum Open {
     Owner,
-    Writable,
+    Writable(Writer),
+}
+
+/// Who, apart from the owner, can write in a folder.
+#[derive(Debug, PartialEq)]
+enum Writer {
+    Group,
+    Others,
 }
 
 /// What `check` found: the real path of a folder, or the real path that it
@@ -30,9 +38,9 @@ enum Found {
 /// or a folder above it for a link to a folder of its own, between this
 /// check and the use of the path. The state folder and `name` must be
 /// folders of this account, not links, that no group or other account can
-/// write in: otherwise another account could put a file of its own in
-/// `name`. The caller uses the real path, which no link in a folder outside
-/// this check can change.
+/// write in, as `writer` says: otherwise another account could put a file
+/// of its own in `name`. The caller uses the real path, which no link in a
+/// folder outside this check can change.
 pub fn private_real_path(state_dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(match check(&real_state_dir(state_dir)?, Some(name))? {
         Found::Exists(dir) => Some(dir),
@@ -163,10 +171,10 @@ fn own_folder(dir: &Path, metadata: &Metadata, uid: u32) -> Option<String> {
         format!("{shown} is not a folder: make it a folder of yours")
     } else if metadata.uid() != uid {
         format!("{shown} belongs to another account: delete it, or set XDG_STATE_HOME")
-    } else if metadata.mode() & 0o022 != 0 {
-        format!("others can write in {shown}: run chmod 700 {shown}")
     } else {
-        return None;
+        let writer = writer(metadata.mode(), || is_private_group(metadata.gid()))?;
+        let who = who(&writer, metadata);
+        format!("{who} can write in {shown}: run chmod 700 {shown}")
     })
 }
 
@@ -189,29 +197,61 @@ fn folder_above(
         owner if Some(owner) == outsider => 0,
         owner => owner,
     };
-    Some(match open_above(uid, metadata.mode(), owner)? {
+    let private_group = || is_private_group(metadata.gid());
+    let open = open_above(uid, metadata.mode(), owner, private_group)?;
+    Some(match open {
         Open::Owner => {
             format!("{shown} belongs to another account: set XDG_STATE_HOME to a folder of yours")
         }
-        Open::Writable => {
-            format!("others can write in {shown}, which has no sticky bit: run chmod go-w {shown}")
+        Open::Writable(writer) => {
+            let who = who(&writer, metadata);
+            format!("{who} can write in {shown}, which has no sticky bit: run chmod go-w {shown}")
         }
     })
 }
 
 /// Why another account could replace a folder in a folder of `owner` and
 /// `mode`, if it could, for the account `uid`. As in OpenSSH, the folder
-/// must belong to root or to `uid`. Unlike OpenSSH, a group or others may
-/// write in it if it has the sticky bit, as /tmp has: each account can then
-/// remove or rename only its own files.
-fn open_above(uid: u32, mode: u32, owner: u32) -> Option<Open> {
+/// must belong to root or to `uid`, and no one else may write in it, as
+/// `writer` says. Unlike OpenSSH, a group or others may write in it if it
+/// has the sticky bit, as /tmp has: each account can then remove or rename
+/// only its own files.
+fn open_above(
+    uid: u32,
+    mode: u32,
+    owner: u32,
+    private_group: impl FnOnce() -> bool,
+) -> Option<Open> {
     const STICKY: u32 = 0o1000;
     if owner != 0 && owner != uid {
         Some(Open::Owner)
-    } else if mode & 0o022 != 0 && mode & STICKY == 0 {
-        Some(Open::Writable)
+    } else if mode & STICKY != 0 {
+        None
+    } else {
+        writer(mode, private_group).map(Open::Writable)
+    }
+}
+
+/// Who, apart from the owner, can write in a folder of `mode`, if anyone.
+/// As in Debian's OpenSSH, a group may write in it if it is the user
+/// private group of the account, which `private_group` tells: only the
+/// account is in that group. A umask of 002 gives such a group the right
+/// to write in each new folder.
+fn writer(mode: u32, private_group: impl FnOnce() -> bool) -> Option<Writer> {
+    if mode & 0o002 != 0 {
+        Some(Writer::Others)
+    } else if mode & 0o020 != 0 && !private_group() {
+        Some(Writer::Group)
     } else {
         None
+    }
+}
+
+/// The name of `writer` for a warning on the folder of `metadata`.
+fn who(writer: &Writer, metadata: &Metadata) -> String {
+    match writer {
+        Writer::Group => format!("the group {}", group_name(metadata.gid())),
+        Writer::Others => "others".into(),
     }
 }
 
@@ -257,25 +297,49 @@ mod tests {
             (0o1777, 1001, Some(Open::Owner)),
         ];
         for (mode, owner, expected) in cases {
-            assert_eq!(open_above(uid, mode, owner), expected, "{mode:o} {owner}");
+            let got = open_above(uid, mode, owner, || false);
+            assert_eq!(got, expected, "{mode:o} {owner}");
         }
     }
 
     #[test]
     fn a_group_or_others_may_write_in_a_folder_above_only_with_the_sticky_bit() {
+        use Writer::{Group, Others};
         let uid = 1000;
         let cases = [
-            (0o777, 0, Some(Open::Writable)),
-            (0o775, uid, Some(Open::Writable)),
-            (0o757, uid, Some(Open::Writable)),
+            (0o777, 0, Some(Open::Writable(Others))),
+            (0o775, uid, Some(Open::Writable(Group))),
+            (0o757, uid, Some(Open::Writable(Others))),
             (0o1777, 0, None),
             (0o1770, uid, None),
-            (0o2775, uid, Some(Open::Writable)),
-            (0o4777, 0, Some(Open::Writable)),
+            (0o2775, uid, Some(Open::Writable(Group))),
+            (0o4777, 0, Some(Open::Writable(Others))),
         ];
         for (mode, owner, expected) in cases {
-            assert_eq!(open_above(uid, mode, owner), expected, "{mode:o} {owner}");
+            let got = open_above(uid, mode, owner, || false);
+            assert_eq!(got, expected, "{mode:o} {owner}");
         }
+    }
+
+    #[test]
+    fn the_user_private_group_may_write_in_a_folder_but_others_may_not() {
+        let cases = [
+            (0o775, None),
+            (0o770, None),
+            (0o2775, None),
+            (0o755, None),
+            (0o777, Some(Writer::Others)),
+            (0o757, Some(Writer::Others)),
+        ];
+        for (mode, expected) in cases {
+            assert_eq!(writer(mode, || true), expected, "{mode:o}");
+        }
+        assert_eq!(writer(0o775, || false), Some(Writer::Group));
+        assert_eq!(open_above(1000, 0o775, 1000, || true), None);
+        assert_eq!(open_above(1000, 0o775, 0, || true), None);
+        let others = Some(Open::Writable(Writer::Others));
+        assert_eq!(open_above(1000, 0o777, 1000, || true), others);
+        assert_eq!(open_above(1001, 0o775, 1000, || true), Some(Open::Owner));
     }
 
     #[test]

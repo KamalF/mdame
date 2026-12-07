@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ use clap::Parser;
 use common::{HOST, send_to};
 use mdame::app::{Access, AppState, Args, OPENED_CODE_LIFE};
 use mdame::handoff::{self, LINE_LIMIT, Reply};
+use mdame::private_group::{group_name, is_private_group};
 use mdame::server::router;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -154,12 +155,7 @@ fn chmod(path: &Path, mode: u32) {
 /// and open the URL that it answers.
 #[tokio::test]
 async fn a_folder_that_others_can_write_turns_the_handoff_off() {
-    for (in_instances, mode) in [
-        (false, 0o770),
-        (false, 0o707),
-        (false, 0o777),
-        (true, 0o777),
-    ] {
+    for (in_instances, mode) in [(false, 0o707), (false, 0o777), (true, 0o777)] {
         let (dir, state, instances) = running(&[("a.md", b"")]);
         let real = dir.path().canonicalize().unwrap();
         let folder = if in_instances { &instances } else { &real };
@@ -225,6 +221,38 @@ async fn a_folder_above_that_others_can_write_turns_the_handoff_off() {
     chmod(&above, 0o1777);
     assert_eq!(handoff::hand_off(&reuse, &state_dir).await, Ok(true));
     assert!(handoff::listen(&state_dir, state).is_some());
+}
+
+/// With a umask of 002, as Debian and Ubuntu set for an account with a
+/// user private group, `mkdir -p` makes folders that this group can write
+/// in. Only the account is in such a group: the handoff stays on. Another
+/// group turns it off, with a warning that names it.
+#[tokio::test]
+async fn a_folder_that_only_the_private_group_can_write_in_keeps_the_handoff() {
+    for (above_mode, state_mode) in [(0o775, 0o700), (0o755, 0o770)] {
+        let (dir, state, _instances) = running(&[("a.md", b"")]);
+        let above = dir.path().canonicalize().unwrap().join("above");
+        let state_dir = above.join("mdame");
+        fs::create_dir_all(&state_dir).unwrap();
+        chmod(&above, above_mode);
+        chmod(&state_dir, state_mode);
+        let gid = fs::metadata(&above).unwrap().gid();
+        let path = ws(&dir, "a.md");
+        let reuse = ["mdame", "--no-open", "--reuse", path.to_str().unwrap()];
+        let reuse = Args::try_parse_from(reuse).unwrap();
+
+        let listened = handoff::listen(&state_dir, state);
+        let handed_off = handoff::hand_off(&reuse, &state_dir).await;
+        if is_private_group(gid) {
+            assert!(listened.is_some(), "{above_mode:o} {state_mode:o}");
+            assert_eq!(handed_off, Ok(true), "{above_mode:o} {state_mode:o}");
+        } else {
+            assert_eq!(listened, None, "{above_mode:o} {state_mode:o}");
+            let error = handed_off.unwrap_err();
+            let group = format!("the group {} can write in ", group_name(gid));
+            assert!(error.contains(&group), "{error}");
+        }
+    }
 }
 
 /// Without `--reuse`, the command starts a new mdame, which listens on no

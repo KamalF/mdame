@@ -134,18 +134,11 @@ pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Option<String> 
             Err(error) if error.kind() == ErrorKind::PermissionDenied => {
                 tracing::warn!("{shown}: skipped: {}", io_message(&error));
             }
-            // No mdame listens there any more: it stopped without removing
-            // the file, after a crash or a Ctrl+C.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::ConnectionRefused | ErrorKind::NotFound
-                ) =>
-            {
-                tracing::debug!("{shown}: removed: {}", io_message(&error));
-                let _ = fs::remove_file(&socket);
-            }
-            Err(error) => tracing::debug!("{shown}: {}", io_message(&error)),
+            // A refused connect may be a socket left by a crash or a Ctrl+C,
+            // which the next mdame on that port replaces. The command removes
+            // nothing: a mdame may be about to listen on it, and a link may
+            // put another file under that name.
+            Err(error) => tracing::debug!("{shown}: skipped: {}", io_message(&error)),
         }
     }
     None
@@ -161,8 +154,7 @@ fn is_url_of(port: u16, url: &str) -> bool {
 }
 
 /// The sockets of `dir`, with their ports, by port. Only sockets: a link
-/// on the way may lead `dir` to a folder of the user's files, and a stale
-/// socket gets removed.
+/// on the way may lead `dir` to a folder of the user's files.
 fn sockets(dir: &Path) -> Vec<(u16, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();

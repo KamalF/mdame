@@ -129,10 +129,11 @@ async fn the_url_encodes_a_space_and_a_hash() {
     assert!(url.contains("/view/a%20b%231.md?c="), "{url}");
 }
 
-/// No mdame listens on a socket left by a crash or a Ctrl+C. A file that
-/// is not a socket stays: a link may lead `instances` to other files.
+/// No mdame listens on a socket left by a crash or a Ctrl+C. The command
+/// removes nothing: a link may lead `instances` to other files, and a mdame
+/// that starts on that port may have made the socket a moment ago.
 #[tokio::test]
-async fn the_client_removes_a_stale_socket() {
+async fn the_client_skips_a_stale_socket_and_removes_nothing() {
     let (dir, _state, instances) = running(&[("a.md", b"")]);
     let stale = instances.join("4000.sock");
     drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
@@ -141,8 +142,22 @@ async fn the_client_removes_a_stale_socket() {
 
     let found = find(&dir, &ws(&dir, "a.md")).await;
     assert!(found.is_some());
-    assert!(!stale.exists());
+    assert!(stale.exists());
     assert!(file.exists());
+}
+
+/// The bind of the TCP port proves that no other mdame holds that port: a
+/// socket of that port is stale, and the new mdame replaces it.
+#[tokio::test]
+async fn a_mdame_replaces_the_stale_socket_of_its_port() {
+    let dir = common::tempdir();
+    let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
+    let instances = dir.path().join("instances");
+    fs::create_dir(&instances).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(instances.join("4891.sock")).unwrap());
+
+    assert!(handoff::listen(dir.path(), state).is_some());
+    assert!(find(&dir, &ws(&dir, "a.md")).await.is_some());
 }
 
 #[tokio::test]

@@ -17,7 +17,7 @@ import { type Queue, serial } from "./serial.ts";
 import { spellcheck } from "./spellcheck.ts";
 import { setupSplit } from "./split.ts";
 import { load, store } from "./storage.ts";
-import { setVimCommands, vimMode, vimOn } from "./vim.ts";
+import { onVimFailure, setVimCommands, vimApplied, vimMode } from "./vim.ts";
 import { editorClosed, lastSeen, message } from "./view.ts";
 
 /** How the editor opens. */
@@ -490,10 +490,16 @@ setVimCommands({
   },
 });
 
+onVimFailure((reason) => {
+  if (!open) return;
+  open.error = reason;
+  report();
+});
+
 /** In vim mode, Esc in the editor goes back to normal mode: it does not
- * close the editor. */
+ * close the editor. Without the code of vim mode, Esc closes it. */
 export function ownsEscape(): boolean {
-  return vimOn() && !!open?.view.hasFocus;
+  return !!open?.view.hasFocus && vimApplied(open.view.state);
 }
 
 /** If a write is asked for during another one, it runs next. A dropped

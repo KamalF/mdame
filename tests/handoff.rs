@@ -351,3 +351,50 @@ async fn a_link_that_flips_leaves_no_socket_in_a_folder_that_others_can_enter() 
     flips.join().unwrap();
     assert_eq!(open, 0);
 }
+
+/// The folder of the sockets goes under the real path that the check gave,
+/// never under a name that a link leads elsewhere meanwhile. Here the link
+/// flips between a state folder that passes the check and one that others
+/// can write in.
+#[tokio::test]
+async fn a_link_that_flips_makes_no_folder_under_a_path_that_fails_the_check() {
+    let dir = common::tempdir();
+    let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
+    let root = dir.path().canonicalize().unwrap();
+    let [good, open] = ["good", "open"].map(|side| root.join(side).join("mdame"));
+    for folder in [&good, &open] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    chmod(&open, 0o777);
+    let link = root.join("link");
+    symlink(root.join("good"), &link).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flips = {
+        let (stop, root) = (stop.clone(), root.clone());
+        std::thread::spawn(move || {
+            for side in ["open", "good"].iter().cycle() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let new = root.join("link.new");
+                let _ = fs::remove_file(&new);
+                symlink(root.join(side), &new).unwrap();
+                fs::rename(&new, root.join("link")).unwrap();
+            }
+        })
+    };
+    let mut made = 0;
+    for _ in 0..1000 {
+        let _ = fs::remove_dir_all(good.join("instances"));
+        handoff::listen(&link.join("mdame"), state.clone());
+        if fs::remove_dir_all(open.join("instances")).is_ok() {
+            made += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    flips.join().unwrap();
+    assert_eq!(
+        made, 0,
+        "instances/ made under the folder that fails the check"
+    );
+}

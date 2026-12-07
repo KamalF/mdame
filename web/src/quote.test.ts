@@ -23,6 +23,17 @@ test("the quote leaves out blank lines at its ends, and keeps those inside", () 
   expect(quoteText("a.md", source, 2, 2)).toBeNull();
 });
 
+test("a file with CRLF or CR line ends gives a quote with LF line ends only", () => {
+  for (const end of ["\r\n", "\r"]) {
+    const source = ["# Plan", "", "Step one", "", "step two", ""].join(end);
+    expect(quoteText("a.md", source, 3, 5)).toEqual({
+      text: "a.md:3-5\n> Step one\n>\n> step two\n\n",
+      range: "3-5",
+    });
+    expect(startsWithFence(["- a", "", "  ```", "  x", "  ```"].join(end), "3:3-5:5")).toBe(true);
+  }
+});
+
 test("the note says line for one line, and lines for more", () => {
   expect(copiedNote("9")).toBe("Copied line 9 as a quote");
   expect(copiedNote("9-12")).toBe("Copied lines 9–12 as a quote");

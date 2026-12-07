@@ -4,6 +4,9 @@ import { blockOf } from "./changes.ts";
  * text is a line break of the source. */
 const INLINE_TEXT = "p, h1, h2, h3, h4, h5, h6, td, th";
 const BLOCK_CHILD = "p, ul, ol, pre, blockquote, table, div, section, details, hr";
+/** The line ends of markdown, which `data-sourcepos` counts: CRLF, CR and
+ * LF. */
+const LINE_END = /\r\n?|\n/;
 
 /**
  * The line of the source at a point in a block that starts at line
@@ -52,7 +55,7 @@ export function kindInBlock(children: Child[], at: number): "inline" | "block" {
 export function startsWithFence(source: string, sourcepos: string): boolean {
   const match = /^(\d+):(\d+)-/.exec(sourcepos);
   if (!match) return false;
-  const line = source.split("\n")[Number(match[1]) - 1] ?? "";
+  const line = source.split(LINE_END)[Number(match[1]) - 1] ?? "";
   return /^\s*(```|~~~)/.test(line.slice(Number(match[2]) - 1));
 }
 
@@ -68,7 +71,9 @@ export interface Quote {
  * is left.
  */
 export function quoteText(path: string, source: string, from: number, to: number): Quote | null {
-  const lines = source.split("\n");
+  // The quote ends its own lines with \n: a line of a CRLF file must not
+  // keep its \r.
+  const lines = source.split(LINE_END);
   let first = Math.max(from, 1);
   let last = Math.min(to, lines.length);
   while (first <= last && lines[first - 1]!.trim() === "") first++;

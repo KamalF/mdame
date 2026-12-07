@@ -276,6 +276,7 @@ mdame/
     lib.rs              declares the modules, so tests/ can use them
     app.rs              AppState, startup, port fallback, open browser
     handoff.rs          Unix socket: hand a path to a running mdame
+    token.rs            the token of loopback: kept in the state folder, read, written
     serve.rs            accept loop: hyper's HTTP/1, with time limits for headers and writes
     server.rs           router, security guard layer, static assets
     themes.rs           theme names; list and read the user themes

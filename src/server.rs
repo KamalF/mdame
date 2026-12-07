@@ -1,12 +1,11 @@
-use crate::app::{
-    Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, new_token, print_urls, write_token,
-};
+use crate::app::{Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, print_urls};
 use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
 use crate::history::{self, Revision};
 use crate::keys::Bindings;
 use crate::search;
 use crate::themes;
+use crate::token::{new_token, write_token};
 use crate::tree;
 use crate::watch::Event;
 use crate::ws;

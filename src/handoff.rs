@@ -21,9 +21,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
-use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, new_token};
+use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode};
 use crate::error::io_message;
 use crate::safe_path::{make_private, private_real_path};
+use crate::token::new_token;
 use crate::workspace::in_git_or_mdame;
 
 /// The longest request line, newline included. A canonical path takes 4 KiB

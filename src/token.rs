@@ -143,6 +143,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+    use crate::private_group::{group_name, is_private_group};
 
     fn chmod(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -255,6 +256,29 @@ mod tests {
         );
         assert!(error.ends_with(&format!("chmod go-w {shown}")), "{error}");
         assert!(!state.exists());
+    }
+
+    /// With a umask of 002, as Debian and Ubuntu set for an account with a
+    /// user private group, `mkdir -p ~/.local/bin` leaves `~/.local` at
+    /// 0775. Only the account is in such a group: the token is kept.
+    #[test]
+    fn the_token_is_kept_under_a_folder_that_only_the_private_group_can_write_in() {
+        let dir = crate::workspace::tempdir();
+        let above = dir.path().canonicalize().unwrap().join("local");
+        fs::create_dir(&above).unwrap();
+        chmod(&above, 0o775);
+        let state = above.join("mdame");
+        let gid = fs::metadata(&above).unwrap().gid();
+
+        let kept = kept_token(&state);
+        if is_private_group(gid) {
+            let (token, _) = kept.unwrap();
+            assert_eq!(kept_token(&state).unwrap().0, token);
+        } else {
+            let error = kept.unwrap_err();
+            let group = format!("the group {} can write in ", group_name(gid));
+            assert!(error.starts_with(&group), "{error}");
+        }
     }
 
     /// The checks and the read go to the file that `read_token` opened,

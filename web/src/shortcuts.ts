@@ -72,6 +72,9 @@ const NAMES: Record<string, string> = { Escape: "Esc" };
 /** How `key` shows in the help: ⌘ and ⇧ on macOS, Ctrl and Shift
  * elsewhere. */
 export function keyLabel(key: string, mac: boolean): string {
+  // `[keys]` may give "-", the character that also joins a modifier to
+  // its key.
+  if (key.length === 1) return key;
   const modifiers = key.split("-");
   const name = modifiers.pop()!;
   if (modifiers.length === 0) return NAMES[name] ?? name;

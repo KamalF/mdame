@@ -45,3 +45,9 @@ test("macos shows ⌘ and the others ctrl", () => {
   expect(keyLabel("e", true)).toBe("e");
   expect(keyLabel("Escape", false)).toBe("Esc");
 });
+
+test("a key of one character shows as itself, a dash too", () => {
+  for (const mac of [true, false]) {
+    for (const key of ["-", "+", "e", "?"]) expect(keyLabel(key, mac)).toBe(key);
+  }
+});

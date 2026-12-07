@@ -121,7 +121,8 @@ file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
 `-H` or `--read-only`, mdame always starts a new server. If another account can
 write in mdame's state folder, `~/.local/state/mdame/`, or in a folder above it
 that has no sticky bit, mdame warns, names the `chmod` that fixes it, and starts
-a new server: `--reuse` fails instead.
+a new server: `--reuse` fails instead. The token then lasts one run too: after
+a restart, each tab needs the URL that mdame prints.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

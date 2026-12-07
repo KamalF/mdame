@@ -103,7 +103,8 @@ pub struct AppState {
     pub addr: SocketAddr,
     pub workspace: Workspace,
     pub access: Mutex<Access>,
-    /// Where the token is kept, on loopback: a new one goes there too.
+    /// Where the token is kept, on loopback, if the file and its folders
+    /// passed their checks: a new one goes there too.
     pub token_file: Option<PathBuf>,
     pub config: Config,
     pub themes_dir: PathBuf,
@@ -143,18 +144,17 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let addr = listener.local_addr()?;
     // On loopback, the token is kept, so that tabs and bookmarks survive a
     // restart. Beyond, its URL goes to other devices: it lasts one run.
-    let token_file = host.is_loopback().then(|| state_dir.join("token"));
-    let kept = token_file.as_deref().and_then(|path| {
-        kept_token(&state_dir, path)
-            .inspect_err(|error| {
-                let path = path.display();
-                tracing::warn!("the token lasts one run: {path}: {}", io_message(error));
-            })
-            .ok()
-    });
-    let token = match kept {
-        Some(token) => token,
-        None => new_token()?,
+    let kept = host
+        .is_loopback()
+        .then(|| kept_token(&state_dir))
+        .and_then(|kept| {
+            kept.inspect_err(|reason| tracing::warn!("the token lasts one run: {reason}"))
+                .ok()
+        });
+    // A token file that failed a check takes no new token either.
+    let (token, token_file) = match kept {
+        Some((token, path)) => (token, Some(path)),
+        None => (new_token()?, None),
     };
     let events = broadcast::channel(EVENT_CAPACITY).0;
     let workspace = open_workspace(&args.path, events.clone())

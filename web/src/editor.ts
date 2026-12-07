@@ -59,6 +59,9 @@ interface Open {
   error: string | null;
   /** Why a paste or a drop failed: the other errors win over it. */
   pasteError: string | null;
+  /** The line at the top of the editor when it last had a box, as
+   * `topLine` gives it. */
+  top: number;
 }
 
 /** A theme colour mixed into the background, so the selection below shows. */
@@ -216,9 +219,10 @@ export async function mount(
   split.append(host, divider, previewPane);
   setupSplit(split, divider);
   el.replaceChildren(split);
-  if (opening.line !== undefined) {
-    // The file may have lost lines since the view showed it.
-    const at = view.state.doc.line(Math.min(opening.line, view.state.doc.lines)).from;
+  // The file may have lost lines since the view showed it.
+  const line = opening.line === undefined ? 0 : Math.min(opening.line, view.state.doc.lines);
+  if (line > 0) {
+    const at = view.state.doc.line(line).from;
     view.dispatch({
       selection: { anchor: at },
       effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }),
@@ -239,7 +243,13 @@ export async function mount(
     queue: serial(reportError),
     error: null,
     pasteError: null,
+    top: line,
   };
+  // Side by side hides the editor, without a scroll event: the line that
+  // it showed must be known by then.
+  view.scrollDOM.addEventListener("scroll", () => {
+    if (open?.view === view) measureTop(open);
+  });
   report();
   view.focus();
   if (opening.revisions) toggleRevisions();
@@ -333,15 +343,26 @@ function topHeight(view: EditorView): number {
 }
 
 /** The line at the top of the editor: 0 at the top of its text, where the
- * view shows its top too, whatever the `#…` of the address. None if no
- * editor is open. */
+ * view shows its top too, whatever the `#…` of the address. While side by
+ * side hides the editor, the line that it showed last. None if no editor
+ * is open. */
 export function topLine(): number | undefined {
   if (!open) return undefined;
-  if (open.view.scrollDOM.scrollTop === 0) return 0;
-  const { view } = open;
+  measureTop(open);
+  return open.top;
+}
+
+/** Keeps the line at the top of the editor of `current`, if it has a box:
+ * without one, its scrollTop reads 0. */
+function measureTop(current: Open) {
+  const { view } = current;
+  if (!view.dom.checkVisibility()) return;
   // 1 px down: the line that the editor scrolled to the top may start a
   // fraction of a pixel below the edge.
-  return view.state.doc.lineAt(view.lineBlockAtHeight(topHeight(view) + 1).from).number;
+  current.top =
+    view.scrollDOM.scrollTop === 0
+      ? 0
+      : view.state.doc.lineAt(view.lineBlockAtHeight(topHeight(view) + 1).from).number;
 }
 
 /** The file moved to `to`: the editor follows it, with its text, its

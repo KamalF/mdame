@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use axum::http::{StatusCode, header};
 use clap::Parser;
 use common::{HOST, send_to};
-use mdame::app::{Access, AppState, Args, OPENED_CODE_LIFE};
+use mdame::app::{Access, AppState, Args, OPENED_CODE_LIFE, PRINTED_CODE_LIFE};
 use mdame::handoff::{self, LINE_LIMIT, Reply};
 use mdame::private_group::{group_name, is_private_group};
 use mdame::server::router;
@@ -37,7 +37,7 @@ fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
 
 /// The URL that a command finds for `path`, with the state folder `dir`.
 async fn find(dir: &TempDir, path: &Path) -> Option<String> {
-    handoff::find(dir.path(), path).await.unwrap()
+    handoff::find(dir.path(), path, false).await.unwrap()
 }
 
 fn ws(dir: &TempDir, path: &str) -> PathBuf {
@@ -46,7 +46,9 @@ fn ws(dir: &TempDir, path: &str) -> PathBuf {
 
 async fn ask(instances: &Path, path: &Path) -> Reply {
     let socket = instances.join("4891.sock");
-    handoff::ask(&socket, path.to_str().unwrap()).await.unwrap()
+    handoff::ask(&socket, path.to_str().unwrap(), false)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -72,6 +74,34 @@ async fn a_file_in_the_root_gets_a_url_whose_code_opens_it() {
     assert_eq!(location, "http://127.0.0.1:4891/view/docs/plan.md");
     let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
     assert!(cookie.starts_with("mdame_token_4891=secret;"), "{cookie}");
+}
+
+/// A person may open a printed URL later, as the URL that a first start
+/// prints: its code lives as long. A command from before the field `print`
+/// sends none, and opens the URL.
+#[tokio::test]
+async fn a_printed_url_gets_a_code_of_the_life_of_a_printed_url() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    let life = || state.access.lock().unwrap().open_codes.last().unwrap().life;
+    let no_open = ["mdame", "--no-open", "--reuse", path.to_str().unwrap()];
+    let no_open = Args::try_parse_from(no_open).unwrap();
+    assert_eq!(handoff::hand_off(&no_open, dir.path()).await, Ok(true));
+    assert_eq!(life(), PRINTED_CODE_LIFE);
+
+    let mut stream = UnixStream::connect(instances.join("4891.sock"))
+        .await
+        .unwrap();
+    let request = serde_json::json!({ "path": path });
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).await.unwrap();
+    let reply: Reply = serde_json::from_str(&reply).unwrap();
+    assert!(matches!(reply, Reply::Url(_)), "{reply:?}");
+    assert_eq!(life(), OPENED_CODE_LIFE);
 }
 
 #[tokio::test]
@@ -142,7 +172,7 @@ async fn a_socket_path_too_long_turns_the_handoff_off() {
     let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
     let state_dir = dir.path().join("a".repeat(100));
     assert_eq!(handoff::listen(&state_dir, state), None);
-    let found = handoff::find(&state_dir, &ws(&dir, "a.md")).await;
+    let found = handoff::find(&state_dir, &ws(&dir, "a.md"), false).await;
     assert_eq!(found, Ok(None));
 }
 
@@ -161,7 +191,7 @@ async fn a_folder_that_others_can_write_turns_the_handoff_off() {
         let folder = if in_instances { &instances } else { &real };
         chmod(folder, mode);
 
-        let reason = handoff::find(dir.path(), &ws(&dir, "a.md"))
+        let reason = handoff::find(dir.path(), &ws(&dir, "a.md"), false)
             .await
             .unwrap_err();
         let fix = format!("chmod 700 {}", folder.display());
@@ -175,14 +205,16 @@ async fn a_link_in_place_of_a_folder_turns_the_handoff_off() {
     let (dir, state, instances) = running(&[("a.md", b"")]);
     let link = dir.path().join("link");
     symlink(dir.path(), &link).unwrap();
-    let reason = handoff::find(&link, &ws(&dir, "a.md")).await.unwrap_err();
+    let reason = handoff::find(&link, &ws(&dir, "a.md"), false)
+        .await
+        .unwrap_err();
     assert!(reason.contains("is a link"), "{reason}");
     assert_eq!(handoff::listen(&link, state.clone()), None);
 
     let moved = dir.path().join("moved");
     fs::rename(&instances, &moved).unwrap();
     symlink(&moved, &instances).unwrap();
-    let reason = handoff::find(dir.path(), &ws(&dir, "a.md"))
+    let reason = handoff::find(dir.path(), &ws(&dir, "a.md"), false)
         .await
         .unwrap_err();
     assert!(reason.contains("is a link"), "{reason}");
@@ -207,7 +239,7 @@ async fn a_folder_above_that_others_can_write_turns_the_handoff_off() {
     assert_eq!(handoff::hand_off(&reuse, &state_dir).await, Ok(true));
 
     chmod(&above, 0o777);
-    let reason = handoff::find(&state_dir, &path).await.unwrap_err();
+    let reason = handoff::find(&state_dir, &path, false).await.unwrap_err();
     let real = above.canonicalize().unwrap();
     let fix = format!("run chmod go-w {}", real.display());
     assert!(
@@ -311,7 +343,7 @@ async fn only_a_url_on_the_port_of_the_socket_opens() {
     ];
     for (url, opens) in cases {
         answer_once(&socket, url);
-        let found = handoff::find(dir.path(), dir.path()).await.unwrap();
+        let found = handoff::find(dir.path(), dir.path(), false).await.unwrap();
         assert_eq!(found.as_deref(), opens.then_some(url), "{url}");
     }
 }

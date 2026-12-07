@@ -21,7 +21,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
-use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode};
+use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
 use crate::error::io_message;
 use crate::safe_path::{make_private, private_folder, private_real_path};
 use crate::token::new_token;
@@ -41,6 +41,11 @@ const SOCKET_PATH_ROOM: usize = if cfg!(target_os = "macos") { 104 } else { 108 
 #[derive(Serialize, Deserialize)]
 struct Request {
     path: String,
+    /// Whether the command prints the URL rather than open a browser on it:
+    /// a person may open a printed URL minutes later. A command of an older
+    /// build sends none, and opens the URL.
+    #[serde(default)]
+    print: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -71,9 +76,10 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .path
         .canonicalize()
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
-    match find(state_dir, &path).await {
+    let print = args.no_open || !app::can_show_browser();
+    match find(state_dir, &path, print).await {
         Ok(Some(url)) => {
-            show(&url, &path, args.no_open);
+            show(&url, &path, print, args.no_open);
             return Ok(true);
         }
         Ok(None) => {}
@@ -96,18 +102,18 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
     ))
 }
 
-/// Opens the browser on `url`, as a first start does, or prints it. Not
-/// println: a closed stdout must not stop the command with a panic.
-fn show(url: &str, path: &Path, no_open: bool) {
+/// Opens the browser on `url`, as a first start does, or prints it if
+/// `print`. Not println: a closed stdout must not stop the command with a
+/// panic.
+fn show(url: &str, path: &Path, print: bool, no_open: bool) {
     let mut out = io::stdout();
-    let display = app::can_show_browser();
-    if !no_open && display && app::open_browser(url) {
+    if !print && app::open_browser(url) {
         let (origin, path) = (origin(url), path.display());
         let _ = writeln!(out, "mdame on {origin} opened {path}");
         return;
     }
     let _ = writeln!(out, "mdame on {url}");
-    if !no_open && !display {
+    if print && !no_open {
         tracing::info!("no display: open the URL above in a browser");
     }
 }
@@ -120,8 +126,8 @@ fn origin(url: &str) -> &str {
 }
 
 /// Asks each running mdame for a URL that opens `path`: the first that
-/// serves it answers.
-pub async fn find(state_dir: &Path, path: &Path) -> Result<Option<String>, String> {
+/// serves it answers. `print` says that the command prints the URL.
+pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Result<Option<String>, String> {
     let Some(path) = path.to_str() else {
         tracing::debug!("no handoff: the path is not UTF-8");
         return Ok(None);
@@ -133,7 +139,7 @@ pub async fn find(state_dir: &Path, path: &Path) -> Result<Option<String>, Strin
     };
     for (port, socket) in sockets(&instances) {
         let shown = socket.display();
-        match ask(&socket, path).await {
+        match ask(&socket, path, print).await {
             Ok(Reply::Url(url)) if is_url_of(port, &url) => return Ok(Some(url)),
             Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of that mdame: {url}"),
             Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
@@ -192,12 +198,14 @@ fn fits(socket: &Path) -> bool {
 }
 
 /// Sends one request to the mdame of `socket`.
-pub async fn ask(socket: &Path, path: &str) -> io::Result<Reply> {
+pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
     timeout(CLIENT_WAIT, async {
         let mut stream = UnixStream::connect(socket).await?;
-        stream
-            .write_all(&json_line(&Request { path: path.into() }))
-            .await?;
+        let request = Request {
+            path: path.into(),
+            print,
+        };
+        stream.write_all(&json_line(&request)).await?;
         let line = read_line(&mut stream).await?;
         Ok(serde_json::from_slice(&line)?)
     })
@@ -300,6 +308,11 @@ async fn reply(app: &AppState, line: &[u8]) -> Reply {
         Err(error) => return Reply::Refused(format!("not a request: {error}")),
     };
     let root = app.workspace.root.clone();
+    let life = if request.print {
+        PRINTED_CODE_LIFE
+    } else {
+        OPENED_CODE_LIFE
+    };
     let resolved = tokio::task::spawn_blocking(move || resolve(&root, &request.path)).await;
     let (page, shown) = match resolved {
         Ok(Ok(resolved)) => resolved,
@@ -315,7 +328,7 @@ async fn reply(app: &AppState, line: &[u8]) -> Reply {
         // handoff would add a code for good.
         let codes = &mut access.open_codes;
         codes.retain(|code| code.used || code.is_live());
-        codes.push(OpenCode::new(code.clone(), OPENED_CODE_LIFE));
+        codes.push(OpenCode::new(code.clone(), life));
     }
     tracing::info!("opened {shown} for another mdame command");
     Reply::Url(app::code_url(app.addr, &page, &code))

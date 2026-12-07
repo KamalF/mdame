@@ -50,7 +50,8 @@ impl Default for Bindings {
 impl Keys {
     /// The keys of each action. A misspelled action, two actions on one
     /// key, or a key that is not one character, give an error: the page
-    /// could not tell which action a key press means.
+    /// could not tell which action a key press means. So does a key listed
+    /// twice, which the check of two actions would name as one action twice.
     pub fn bindings(&self) -> Result<Bindings, String> {
         let mut bindings = Bindings::default();
         for (action, set) in &self.0 {
@@ -71,6 +72,12 @@ impl Keys {
             if let Some(key) = keys.iter().find(|key| !is_key(key)) {
                 return Err(format!(
                     "keys.{action}: {key:?} is not one character: give a letter, a digit or a sign, such as \"e\" or \"/\""
+                ));
+            }
+            let mut listed = keys.iter().enumerate();
+            if let Some((_, key)) = listed.find(|(index, key)| keys[..*index].contains(key)) {
+                return Err(format!(
+                    "keys.{action}: {key:?} is listed twice: list it once"
                 ));
             }
         }
@@ -136,7 +143,12 @@ mod tests {
             error,
             "keys: \"e\" is the key of both edit and search: give one of them another key"
         );
-        assert!(bindings("quote = [\"x\", \"x\"]\n").is_err());
+    }
+
+    #[test]
+    fn a_key_listed_twice_for_one_action_is_refused() {
+        let error = bindings("quote = [\"x\", \"x\"]\n").unwrap_err();
+        assert_eq!(error, "keys.quote: \"x\" is listed twice: list it once");
     }
 
     #[test]

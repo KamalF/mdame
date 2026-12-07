@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -23,7 +23,7 @@ use tokio::time::timeout;
 
 use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode};
 use crate::error::io_message;
-use crate::safe_path::{make_private, private_real_path};
+use crate::safe_path::{make_private, private_folder, private_real_path};
 use crate::token::new_token;
 use crate::workspace::in_git_or_mdame;
 
@@ -224,19 +224,8 @@ pub fn listen(state_dir: &Path, app: Arc<AppState>) -> Option<PathBuf> {
 fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, String> {
     let failed =
         |path: &Path, error: io::Error| format!("{}: {}", path.display(), io_message(&error));
-    let dir = state_dir.join(INSTANCES);
-    // No folder is made under a path that fails the check. The second
-    // check covers the folders that the first found missing.
-    private_real_path(state_dir, INSTANCES)?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|error| failed(&dir, error))?;
-    let real = private_real_path(state_dir, INSTANCES)?
-        .ok_or_else(|| format!("{}: gone", dir.display()))?;
-    // A link on the way, in a folder that the check does not cover, may
-    // lead the name to another folder by now.
+    let real = private_folder(state_dir, Some(INSTANCES))?;
+    // `instances/` may be older than this mdame, and open to a group.
     make_private(&real)?;
     let socket = real.join(format!("{port}.sock"));
     if !fits(&socket) {

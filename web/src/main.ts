@@ -13,6 +13,7 @@ import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
 import * as moves from "./moves.ts";
 import { copiedNote, selectionQuote } from "./quote.ts";
+import { reloadReason } from "./reload.ts";
 import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
 import * as sidebar from "./sidebar.ts";
@@ -626,12 +627,13 @@ addEventListener("keydown", (event: KeyboardEvent) => {
   else stopEditing();
 });
 
-let shownRoot: string | undefined;
+/** The state that the page shows, from its load on. */
+let shown: State | undefined;
 
 function show(state: State) {
   // After a reconnection, the workspace is already on screen.
-  if (state.workspace.root === shownRoot) return;
-  shownRoot = state.workspace.root;
+  if (shown) return;
+  shown = state;
   readOnly = state.read_only;
   setBindings(state.keys);
   showStatus(state);
@@ -659,10 +661,11 @@ async function refresh(failures = 0) {
   }
   // The answer may come from the mdame that is gone since.
   if (closes !== closed) return;
-  // The server restarted on another folder.
-  if (shownRoot && state.workspace.root !== shownRoot) {
+  // The server restarted on another folder, or with other options.
+  const reason = shown && reloadReason(shown, state);
+  if (reason) {
     // The leave-page warning lets the user stay, to copy unsaved edits.
-    setHold("Copy your text, then reload the page: mdame now shows another folder.");
+    setHold(`Copy your text, then reload the page: ${reason}.`);
     location.reload();
     return;
   }

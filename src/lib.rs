@@ -11,6 +11,7 @@ pub mod search;
 pub mod serve;
 pub mod server;
 pub mod themes;
+mod token;
 pub mod tree;
 pub mod watch;
 pub mod workspace;

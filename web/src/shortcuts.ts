@@ -13,6 +13,8 @@ interface Shortcut {
   action: string;
   /** Needs the editor, which a read-only mdame does not offer. */
   edits?: true;
+  /** What the key does instead with Vim keys on. */
+  vimAction?: string;
 }
 
 interface Group {
@@ -40,7 +42,11 @@ export const HELP: Group[] = [
     group: "Editor",
     edits: true,
     shortcuts: [
-      { keys: ["Escape"], action: "Close a panel, or the editor" },
+      {
+        keys: ["Escape"],
+        action: "Close a panel, or the editor",
+        vimAction: "Go back to normal mode; :q closes the editor",
+      },
       { keys: ["Mod-s"], action: "Save" },
       { keys: ["Mod-b"], action: "Bold" },
       { keys: ["Mod-i"], action: "Italic" },
@@ -90,14 +96,15 @@ export function keyLabel(key: string, mac: boolean): string {
 export function helpFor(
   readOnly: boolean,
   bindings: Bindings,
+  vim = false,
 ): { group: string; shortcuts: { keys: string[]; action: string }[] }[] {
   return HELP.filter(({ edits }) => !readOnly || !edits).map(({ group, shortcuts }) => ({
     group,
     shortcuts: shortcuts
       .filter(({ edits }) => !readOnly || !edits)
-      .map(({ keys, action }) => ({
+      .map(({ keys, action, vimAction }) => ({
         keys: typeof keys === "string" ? bindings[keys] : keys,
-        action,
+        action: vim && vimAction ? vimAction : action,
       })),
   }));
 }
@@ -106,7 +113,7 @@ export function helpFor(
 export function openHelp(version: string, readOnly: boolean) {
   const mac = /Mac/.test(navigator.platform);
   const body: Node[] = [];
-  for (const { group, shortcuts } of helpFor(readOnly, currentBindings())) {
+  for (const { group, shortcuts } of helpFor(readOnly, currentBindings(), vimOn())) {
     const title = document.createElement("h3");
     title.textContent = group;
     const list = document.createElement("dl");

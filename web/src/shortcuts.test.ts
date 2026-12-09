@@ -51,3 +51,12 @@ test("a key of one character shows as itself, a dash too", () => {
     for (const key of ["-", "+", "e", "?"]) expect(keyLabel(key, mac)).toBe(key);
   }
 });
+
+test("with Vim keys on, the help says that Esc stays in the editor", () => {
+  const esc = (vim: boolean) =>
+    helpFor(false, DEFAULTS, vim)
+      .find(({ group }) => group === "Editor")!
+      .shortcuts.find(({ keys }) => keys.includes("Escape"))!.action;
+  expect(esc(false)).toBe("Close a panel, or the editor");
+  expect(esc(true)).toBe("Go back to normal mode; :q closes the editor");
+});

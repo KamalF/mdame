@@ -43,8 +43,10 @@
 
 ### Security
 
-- mdame closes a connection that sends no request within 10 s, or that stays
-  idle for 10 s: a program can no longer hold connections open for good.
+- mdame closes a connection that sends no request within 10 s, that stays
+  idle for 10 s, or that reads nothing of its answers for 30 s: a program can
+  no longer hold connections open for good. A tab that reads nothing for
+  30 s, as in a stopped browser, connects again.
 - A FIFO put in place of a file after mdame checked it no longer blocks the
   view, a save, the search or the revisions: mdame refuses it at once.
 - On Linux, live updates no longer follow a link that replaced a folder: a

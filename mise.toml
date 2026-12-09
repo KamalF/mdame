@@ -35,7 +35,9 @@ run = [
 [tasks.dev]
 description = "Rebuild web/dist on each change and run the server"
 depends = ["web"]
-run = "{{vars.bundle}} --watch & {{vars.boot}} --watch & cargo run --"
+# With -p, the debug build starts a server of its own: without it, a running
+# mdame on the same folder would take the handoff, and no dev server would start.
+run = "{{vars.bundle}} --watch & {{vars.boot}} --watch & cargo run -- -p 4891"
 
 [tasks.fmt]
 run = "cargo fmt"

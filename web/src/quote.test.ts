@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contentEnds, copiedNote, kindInBlock, lineAt, quoteText, startsWithFence } from "./quote.ts";
+import { contentEnds, copiedNote, kindInBlock, linesAt, quoteText, startsWithFence } from "./quote.ts";
 
 test("a line break at either end of the selection is not text of a line", () => {
   // A triple click on `const b = 2;`: the selection holds its line break.
@@ -21,11 +21,29 @@ test("an image counts as a character", () => {
   expect(contentEnds(["Some text\n", "\uFFFC"])).toEqual({ first: [0, 0], last: [1, 0] });
 });
 
-test("a line break counts as a line of the source only in inline text and code", () => {
-  expect(lineAt(4, 2, "inline", false)).toBe(6);
-  expect(lineAt(4, 2, "code", true)).toBe(7);
-  expect(lineAt(4, 2, "code", false)).toBe(6);
-  expect(lineAt(4, 2, "block", false)).toBe(4);
+test("in inline text, a character is on the line that both counts give", () => {
+  // After a code span that ends on line 4, past one line break, and with
+  // no line break before the end of the paragraph on line 5.
+  expect(linesAt({ line: 4, breaks: 1 }, { line: 5, breaks: 0 }, "inline", false)).toEqual([5, 5]);
+  expect(linesAt({ line: 3, breaks: 1 }, { line: 9, breaks: 4 }, "inline", false)).toEqual([4, 5]);
+});
+
+test("in inline text that dropped a line break, a character can be on each line between the counts", () => {
+  // The text of a code span on lines 3 and 4: its line break is a space.
+  expect(linesAt({ line: 3, breaks: 0 }, { line: 4, breaks: 0 }, "inline", false)).toEqual([3, 4]);
+  // A line break in the text that the source does not have, as from a
+  // character reference: the counts cross.
+  expect(linesAt({ line: 3, breaks: 2 }, { line: 4, breaks: 1 }, "inline", false)).toEqual([3, 5]);
+});
+
+test("in a code block, the count from its start is exact, after the fence", () => {
+  expect(linesAt({ line: 4, breaks: 2 }, { line: 9, breaks: 1 }, "code", true)).toEqual([7, 7]);
+  expect(linesAt({ line: 4, breaks: 2 }, { line: 9, breaks: 1 }, "code", false)).toEqual([6, 6]);
+});
+
+test("in a block that holds other blocks, a line break is not one of the source", () => {
+  // A drawn diagram on lines 5 to 8.
+  expect(linesAt({ line: 5, breaks: 3 }, { line: 8, breaks: 2 }, "block", false)).toEqual([5, 8]);
 });
 
 test("the quote names the lines and quotes each one", () => {

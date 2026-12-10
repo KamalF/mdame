@@ -1,5 +1,25 @@
 import { expect, test } from "bun:test";
-import { copiedNote, kindInBlock, lineAt, quoteText, startsWithFence } from "./quote.ts";
+import { contentEnds, copiedNote, kindInBlock, lineAt, quoteText, startsWithFence } from "./quote.ts";
+
+test("a line break at either end of the selection is not text of a line", () => {
+  // A triple click on `const b = 2;`: the selection holds its line break.
+  expect(contentEnds(["const b = 2;\n"])).toEqual({ first: [0, 0], last: [0, 11] });
+  // A drag that starts right of the end of a line: the first text node of
+  // the selection holds none of it, then a line break.
+  expect(contentEnds(["", "\nconst b = 2;\nconst c = 3;"])).toEqual({ first: [1, 1], last: [1, 25] });
+  // A drag from the right of a paragraph: the gap between the blocks.
+  expect(contentEnds(["", "\n", "Second.\nLine two."])).toEqual({ first: [2, 0], last: [2, 16] });
+});
+
+test("a selection of white space alone holds no text", () => {
+  expect(contentEnds(["\n", "", "  \n"])).toBeNull();
+  expect(contentEnds([])).toBeNull();
+});
+
+test("an image counts as a character", () => {
+  expect(contentEnds(["\n", "\uFFFC", "\n"])).toEqual({ first: [1, 0], last: [1, 0] });
+  expect(contentEnds(["Some text\n", "\uFFFC"])).toEqual({ first: [0, 0], last: [1, 0] });
+});
 
 test("a line break counts as a line of the source only in inline text and code", () => {
   expect(lineAt(4, 2, "inline", false)).toBe(6);

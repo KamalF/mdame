@@ -92,18 +92,58 @@ export function copiedNote(range: string): string {
   return `Copied ${lines} ${range.replace("-", "–")} as a quote`;
 }
 
-/** The deepest node at a point given as an element and a child index:
- * a triple click ends its selection so, at the start of the next block. */
-function leaf(node: Node, offset: number, atEnd: boolean): [Node, number] {
-  while (node instanceof Element && node.childNodes.length > 0) {
-    if (atEnd && offset === 0) break;
-    const index = atEnd ? offset - 1 : Math.min(offset, node.childNodes.length - 1);
-    const child = node.childNodes[index]!;
-    const past = atEnd || offset >= node.childNodes.length;
-    node = child;
-    offset = past ? (child instanceof Element ? child.childNodes.length : child.textContent!.length) : 0;
+/** A character in a list of texts: the index of the text, and its index
+ * in that text. */
+export type At = [number, number];
+
+/**
+ * The first and the last character of `texts` that is not white space, or
+ * null if there is none. An image counts as one character, U+FFFC. The
+ * selection covers the lines of these two: a line break at either end of
+ * it, as after a triple click or in a drag that starts right of the end of
+ * a line, is not text of a line.
+ */
+export function contentEnds(texts: string[]): { first: At; last: At } | null {
+  let first: At | null = null;
+  let last: At | null = null;
+  texts.forEach((text, index) => {
+    const start = text.search(/\S/);
+    if (start === -1) return;
+    first ??= [index, start];
+    last = [index, text.trimEnd().length - 1];
+  });
+  return first && last ? { first, last } : null;
+}
+
+/** A part of the text of the file that a range holds: a text node, or an
+ * image as U+FFFC, and the offset in the node where the part starts. */
+interface Piece {
+  node: Node;
+  offset: number;
+  text: string;
+}
+
+/** The parts of the text of the file that `range` holds in `article`, in
+ * order. Text that no element with a `data-sourcepos` holds, such as that
+ * of an HTML block, has no line. */
+function piecesOf(article: HTMLElement, range: Range): Piece[] {
+  const pieces: Piece[] = [];
+  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const image = node instanceof HTMLImageElement;
+    if (!(node instanceof Text) && !image) continue;
+    if (range.comparePoint(node, 0) > 0) break;
+    if (!range.intersectsNode(node) || !node.parentElement?.closest("[data-sourcepos]")) continue;
+    if (image) {
+      pieces.push({ node, offset: 0, text: "\uFFFC" });
+      continue;
+    }
+    const text = node as Text;
+    const start = text === range.startContainer ? range.startOffset : 0;
+    const end = text === range.endContainer ? range.endOffset : text.length;
+    pieces.push({ node, offset: start, text: text.data.slice(start, end) });
   }
-  return [node, offset];
+  return pieces;
 }
 
 function childrenOf(element: Element): Child[] {
@@ -120,15 +160,9 @@ function childIndex(element: Element, node: Node): number {
   return child ? [...element.childNodes].indexOf(child as ChildNode) : -1;
 }
 
-/** The line of the source at a point of the selection, or null outside
- * the rendered markdown. A point at the start of a block, at the end of
- * the selection, stands for the line before it. */
-function pointLine(
-  article: HTMLElement,
-  [node, offset]: [Node, number],
-  source: string,
-  atEnd: boolean,
-): number | null {
+/** The line of the source of the character at `offset` in `node`, or of
+ * the image `node`. */
+function charLine(article: HTMLElement, node: Node, offset: number, source: string): number | null {
   const start = node instanceof Element ? node : node.parentElement;
   const element = start?.closest<HTMLElement>("[data-sourcepos]");
   if (!element || !article.contains(element)) return null;
@@ -137,9 +171,7 @@ function pointLine(
   const before = document.createRange();
   before.setStart(element, 0);
   before.setEnd(node, offset);
-  const text = before.toString();
-  if (atEnd && text === "") return block.start - 1;
-  const newlines = text.split("\n").length - 1;
+  const newlines = before.toString().split("\n").length - 1;
   const code = element.matches("pre");
   const inline = element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD);
   const kind = code ? "code" : inline ? "inline" : kindInBlock(childrenOf(element), childIndex(element, node));
@@ -147,43 +179,19 @@ function pointLine(
   return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
 }
 
-/** The first and the last line of the blocks of `article`, or null if it
- * has no block. */
-function articleLines(article: HTMLElement): { first: number; last: number } | null {
-  let first = Infinity;
-  let last = 0;
-  for (const element of article.querySelectorAll<HTMLElement>("[data-sourcepos]")) {
-    const block = blockOf(element.dataset.sourcepos!);
-    if (!block) continue;
-    first = Math.min(first, block.start);
-    last = Math.max(last, block.end);
-  }
-  return last === 0 ? null : { first, last };
-}
-
-/** The quote of the lines that the selection in `article` covers, or null
- * if it covers no line of the source. A point after the article counts as
- * its last line: a triple click on the last block, or a drag past it, ends
- * the selection in the status bar. A point before it counts as its first
- * line. */
+/** The quote of the lines of the first and the last character of the
+ * selection in `article`, or null if it holds no text of the file. Text
+ * outside the article does not count: a triple click on the last block,
+ * or a drag past it, ends the selection in the status bar. */
 export function selectionQuote(article: HTMLElement, path: string, source: string): Quote | null {
   const selection = getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
-  const inside = document.createRange();
-  inside.selectNodeContents(article);
-  const start = inside.comparePoint(range.startContainer, range.startOffset);
-  const end = inside.comparePoint(range.endContainer, range.endOffset);
-  if (start > 0 || end < 0) return null;
-  const edges = start < 0 || end > 0 ? articleLines(article) : null;
-  const from =
-    start < 0
-      ? (edges?.first ?? null)
-      : pointLine(article, leaf(range.startContainer, range.startOffset, false), source, false);
-  const to =
-    end > 0
-      ? (edges?.last ?? null)
-      : pointLine(article, leaf(range.endContainer, range.endOffset, true), source, true);
+  const pieces = piecesOf(article, selection.getRangeAt(0));
+  const ends = contentEnds(pieces.map((piece) => piece.text));
+  if (!ends) return null;
+  const line = ([index, at]: At) => charLine(article, pieces[index]!.node, pieces[index]!.offset + at, source);
+  const from = line(ends.first);
+  const to = line(ends.last);
   if (from === null || to === null) return null;
   return quoteText(path, source, from, Math.max(from, to));
 }

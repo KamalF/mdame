@@ -1,6 +1,7 @@
 import { indentLess, indentMore } from "@codemirror/commands";
 import { EditorSelection, type StateCommand } from "@codemirror/state";
-import type { KeyBinding } from "@codemirror/view";
+import type { Command, KeyBinding } from "@codemirror/view";
+import { vimOutsideInsert } from "./vim.ts";
 
 /**
  * The run of `*` that starts `text`, where `before` is the text in front of
@@ -104,6 +105,12 @@ export const tab: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
+/** Runs `command` unless vim mode is outside insert mode: there, no key
+ * changes the text, and vim leaves the key to the next handler. */
+function inInsert(command: StateCommand): Command {
+  return (view) => !vimOutsideInsert(view) && command(view);
+}
+
 /** The scope of the keys that the editor runs before any other handler
  * of a key press: vim mode takes each key before the keymaps. */
 export const FIRST = "mdame-first";
@@ -114,5 +121,5 @@ export const FIRST = "mdame-first";
 export const formatKeys: KeyBinding[] = [
   { key: "Mod-b", run: toggleMarker("**"), scope: FIRST },
   { key: "Mod-i", run: toggleMarker("*"), scope: FIRST },
-  { key: "Tab", run: tab, shift: indentLess },
+  { key: "Tab", run: inInsert(tab), shift: inInsert(indentLess) },
 ];

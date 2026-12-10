@@ -50,7 +50,11 @@ export const HELP: Group[] = [
       { keys: ["Mod-s"], action: "Save" },
       { keys: ["Mod-b"], action: "Bold" },
       { keys: ["Mod-i"], action: "Italic" },
-      { keys: ["Tab", "Shift-Tab"], action: "Indent, or indent less" },
+      {
+        keys: ["Tab", "Shift-Tab"],
+        action: "Indent, or indent less",
+        vimAction: "Indent, or indent less, in insert mode",
+      },
     ],
   },
   {

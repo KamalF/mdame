@@ -60,3 +60,12 @@ test("with Vim keys on, the help says that Esc stays in the editor", () => {
   expect(esc(false)).toBe("Close a panel, or the editor");
   expect(esc(true)).toBe("Go back to normal mode; :q closes the editor");
 });
+
+test("with Vim keys on, the help says that Tab indents in insert mode only", () => {
+  const tab = (vim: boolean) =>
+    helpFor(false, DEFAULTS, vim)
+      .find(({ group }) => group === "Editor")!
+      .shortcuts.find(({ keys }) => keys.includes("Tab"))!.action;
+  expect(tab(false)).toBe("Indent, or indent less");
+  expect(tab(true)).toBe("Indent, or indent less, in insert mode");
+});

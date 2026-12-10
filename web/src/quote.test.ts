@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contentEnds, copiedNote, kindInBlock, linesAt, quoteText, startsWithFence } from "./quote.ts";
+import { contentEnds, copiedNote, isUnderline, kindInBlock, linesAt, quoteText, startsWithFence } from "./quote.ts";
 
 test("a line break at either end of the selection is not text of a line", () => {
   // A triple click on `const b = 2;`: the selection holds its line break.
@@ -118,4 +118,20 @@ test("a gap between blocks counts no line break", () => {
   expect(kindInBlock(loose, 0)).toBe("block");
   expect(kindInBlock(loose, 2)).toBe("block");
   expect(kindInBlock([{ block: false, text: "a\nb" }], 0)).toBe("inline");
+});
+
+test("the underline of a setext heading is a run of = or -, in a blockquote or a list item too", () => {
+  expect(isUnderline("Title\n===", 2)).toBe(true);
+  expect(isUnderline("Title\r\n---  \r\n", 2)).toBe(true);
+  expect(isUnderline("> Title\n> ===", 2)).toBe(true);
+  expect(isUnderline("- Title\n  ---", 2)).toBe(true);
+});
+
+test("a line of text is not the underline of a setext heading", () => {
+  expect(isUnderline("Title\n===", 1)).toBe(false);
+  expect(isUnderline("# ===", 1)).toBe(false);
+  expect(isUnderline("a -\n= b", 1)).toBe(false);
+  expect(isUnderline("a -\n= b", 2)).toBe(false);
+  expect(isUnderline("=-=", 1)).toBe(false);
+  expect(isUnderline("Title", 2)).toBe(false);
 });

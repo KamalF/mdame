@@ -1,5 +1,6 @@
 import { Compartment, type EditorState, type Extension } from "@codemirror/state";
 import { type EditorView, ViewPlugin } from "@codemirror/view";
+import type { getCM } from "@replit/codemirror-vim";
 import { load, store } from "./storage.ts";
 
 const KEY = "mdame:vim";
@@ -9,6 +10,7 @@ const views = new Set<EditorView>();
 /** The extension of vim mode, once its code has loaded. */
 let loaded: Extension | undefined;
 let loading: Promise<Extension> | undefined;
+let editorOf: typeof getCM | undefined;
 
 /** Off, unless the user turned it on. */
 export function vimOn(): boolean {
@@ -39,7 +41,8 @@ export function onVimFailure(report: (reason: string) => void) {
  * on. */
 function loadVim(): Promise<Extension> {
   loading ??= import("@replit/codemirror-vim").then(
-    ({ vim, Vim }) => {
+    ({ vim, Vim, getCM }) => {
+      editorOf = getCM;
       Vim.defineEx("write", "w", () => commands?.save());
       Vim.defineEx("quit", "q", () => commands?.close());
       Vim.defineEx("wq", "wq", () => commands?.saveAndClose());
@@ -65,6 +68,13 @@ function chosen(): Extension {
  * not loaded yet. */
 export function vimApplied(state: EditorState): boolean {
   return loaded !== undefined && compartment.get(state) === loaded;
+}
+
+/** Whether vim mode runs in `view` outside insert mode, where a key
+ * types no text. */
+export function vimOutsideInsert(view: EditorView): boolean {
+  const vim = editorOf?.(view)?.state.vim;
+  return vim ? !vim.insertMode : false;
 }
 
 function apply(view: EditorView) {

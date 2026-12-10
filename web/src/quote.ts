@@ -8,22 +8,39 @@ const BLOCK_CHILD = "p, ul, ol, pre, blockquote, table, div, section, details, h
  * LF. */
 const LINE_END = /\r\n?|\n/;
 
+/** A line of the source that is known on one side of a character, and
+ * the line breaks of the text between them. */
+export interface Known {
+  line: number;
+  breaks: number;
+}
+
 /**
- * The line of the source at a point in a block that starts at line
- * `start`, with `newlines` line breaks in its text before the point. `kind`
- * says whether those line breaks are those of the source: in a code block
- * they are, after the fence line, if any; in a block that holds other
- * blocks, they are only the gaps between them.
+ * The first and the last line of the source that a character can be on,
+ * from the nearest known line before it and the nearest one after it.
+ * `kind` says whether the line breaks of the text are those of the
+ * source. In a code block they are, after the fence line, if any. In
+ * inline text they are, but a node can drop some: a code span turns them
+ * into spaces, the alt text of an image is not text, and the line breaks
+ * inside a raw HTML tag or comment are lost. The counts from either side
+ * then differ, and the character can be on each line between them. In a
+ * block that holds other blocks, the line breaks are only the gaps
+ * between them.
  */
-export function lineAt(
-  start: number,
-  newlines: number,
+export function linesAt(
+  before: Known,
+  after: Known,
   kind: "inline" | "code" | "block",
   fenced: boolean,
-): number {
-  if (kind === "inline") return start + newlines;
-  if (kind === "code") return start + newlines + (fenced ? 1 : 0);
-  return start;
+): [number, number] {
+  if (kind === "code") {
+    const line = before.line + before.breaks + (fenced ? 1 : 0);
+    return [line, line];
+  }
+  if (kind === "block") return [before.line, after.line];
+  const first = before.line + before.breaks;
+  const last = after.line - after.breaks;
+  return [Math.min(first, last), Math.max(first, last)];
 }
 
 /** A child node of an element with a `data-sourcepos`: a block, such as
@@ -160,23 +177,56 @@ function childIndex(element: Element, node: Node): number {
   return child ? [...element.childNodes].indexOf(child as ChildNode) : -1;
 }
 
-/** The line of the source of the character at `offset` in `node`, or of
- * the image `node`. */
-function charLine(article: HTMLElement, node: Node, offset: number, source: string): number | null {
+/** The line breaks of the text of `range`. */
+function breaks(range: Range): number {
+  return range.toString().split("\n").length - 1;
+}
+
+/**
+ * The first and the last line of the source that the character at
+ * `offset` in `node`, or the image `node`, can be on. The known lines are
+ * those of the nearest elements with a `data-sourcepos` in its block,
+ * such as a code span or an image, or else the ends of the block.
+ */
+function charLines(article: HTMLElement, node: Node, offset: number, source: string): [number, number] | null {
   const start = node instanceof Element ? node : node.parentElement;
   const element = start?.closest<HTMLElement>("[data-sourcepos]");
   if (!element || !article.contains(element)) return null;
   const block = blockOf(element.dataset.sourcepos!);
   if (!block) return null;
-  const before = document.createRange();
-  before.setStart(element, 0);
-  before.setEnd(node, offset);
-  const newlines = before.toString().split("\n").length - 1;
+  const point = document.createRange();
+  point.setStart(node, offset);
+  // No element with a `data-sourcepos` in `element` holds the point: each
+  // one is before it or after it.
+  let previous: { anchor: Element; line: number } | null = null;
+  let next: { anchor: Element; line: number } | null = null;
+  for (const anchor of element.querySelectorAll<HTMLElement>("[data-sourcepos]")) {
+    const lines = blockOf(anchor.dataset.sourcepos!);
+    if (!lines) continue;
+    if (point.comparePoint(anchor, 0) > 0) {
+      next = { anchor, line: lines.start };
+      break;
+    }
+    // Of the elements before the point, the last one that no other holds
+    // ends last.
+    if (!previous?.anchor.contains(anchor)) previous = { anchor, line: lines.end };
+  }
+  const range = document.createRange();
+  if (previous) range.setStartAfter(previous.anchor);
+  else range.setStart(element, 0);
+  range.setEnd(node, offset);
+  const before = { line: previous?.line ?? block.start, breaks: breaks(range) };
+  range.setStart(node, offset);
+  if (next) range.setEndBefore(next.anchor);
+  else range.setEnd(element, element.childNodes.length);
+  const after = { line: next?.line ?? block.end, breaks: breaks(range) };
   const code = element.matches("pre");
   const inline = element.matches(INLINE_TEXT) || !element.querySelector(BLOCK_CHILD);
   const kind = code ? "code" : inline ? "inline" : kindInBlock(childrenOf(element), childIndex(element, node));
   const fenced = code && startsWithFence(source, element.dataset.sourcepos!);
-  return Math.min(lineAt(block.start, newlines, kind, fenced), block.end);
+  const within = (line: number) => Math.min(Math.max(line, block.start), block.end);
+  const [first, last] = linesAt(before, after, kind, fenced);
+  return [within(first), within(last)];
 }
 
 /** The quote of the lines of the first and the last character of the
@@ -189,9 +239,12 @@ export function selectionQuote(article: HTMLElement, path: string, source: strin
   const pieces = piecesOf(article, selection.getRangeAt(0));
   const ends = contentEnds(pieces.map((piece) => piece.text));
   if (!ends) return null;
-  const line = ([index, at]: At) => charLine(article, pieces[index]!.node, pieces[index]!.offset + at, source);
-  const from = line(ends.first);
-  const to = line(ends.last);
-  if (from === null || to === null) return null;
+  const lines = ([index, at]: At) => charLines(article, pieces[index]!.node, pieces[index]!.offset + at, source);
+  // The quote holds each line that the selection can cover: a character
+  // whose line is not known for sure gives its first line at the start of
+  // the quote, and its last line at the end.
+  const from = lines(ends.first)?.[0];
+  const to = lines(ends.last)?.[1];
+  if (from === undefined || to === undefined) return null;
   return quoteText(path, source, from, Math.max(from, to));
 }

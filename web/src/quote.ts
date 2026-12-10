@@ -76,6 +76,15 @@ export function startsWithFence(source: string, sourcepos: string): boolean {
   return /^\s*(```|~~~)/.test(line.slice(Number(match[2]) - 1));
 }
 
+/**
+ * Whether line `line` of `source` is the underline of a setext heading: a
+ * run of `=` or `-`, after the marks of a blockquote or the indent of a
+ * list item, if any. It is not text of the heading.
+ */
+export function isUnderline(source: string, line: number): boolean {
+  return /^[ \t>]*(=+|-+)[ \t]*$/.test(source.split(LINE_END)[line - 1] ?? "");
+}
+
 /** A quote, and the lines that it covers, such as `3-4` or `3`. */
 export interface Quote {
   text: string;
@@ -192,8 +201,10 @@ function charLines(article: HTMLElement, node: Node, offset: number, source: str
   const start = node instanceof Element ? node : node.parentElement;
   const element = start?.closest<HTMLElement>("[data-sourcepos]");
   if (!element || !article.contains(element)) return null;
-  const block = blockOf(element.dataset.sourcepos!);
-  if (!block) return null;
+  const lines = blockOf(element.dataset.sourcepos!);
+  if (!lines) return null;
+  const setext = element.matches("h1, h2") && lines.end > lines.start && isUnderline(source, lines.end);
+  const block = setext ? { start: lines.start, end: lines.end - 1 } : lines;
   const point = document.createRange();
   point.setStart(node, offset);
   // No element with a `data-sourcepos` in `element` holds the point: each

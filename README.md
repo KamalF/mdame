@@ -151,13 +151,18 @@ that user: the system tells each one who runs the other.
 - With `--read-only`, mdame refuses every change to the files, and offers no
   editor: for a folder that you only watch, or that you share on your network
   with `-H 0.0.0.0`. An open tab reloads when mdame restarts with or without
-  it, or with other keys.
+  it, or with other keys. On a share, anyone with the link can read every file
+  of the folder, also the files that the tree hides, such as `.env` or
+  `.git/config`. mdame serves plain HTTP, so a device that watches the network
+  can get the link too. Share only a folder that holds nothing secret, on a
+  network that you trust.
 
-Files that `.gitignore` hides stay out of the tree and the search. Changes in
-the folders that it hides stay out of the list of changes. To hide more, such
-as the git worktrees that an agent keeps in `.claude/worktrees/`, list them in
-a `.ignore` file at the root of the folder, or in `.git/info/exclude`. Both
-use the syntax of `.gitignore`.
+Files that `.gitignore` hides stay out of the tree and the search, but anyone
+who has the link to mdame can still open them. Changes in the folders that it
+hides stay out of the list of changes. To hide more, such as the git worktrees
+that an agent keeps in `.claude/worktrees/`, list them in a `.ignore` file at
+the root of the folder, or in `.git/info/exclude`. Both use the syntax of
+`.gitignore`.
 
 mdame leaves out a folder whose ignore file it cannot read safely: a file over
 16 KiB, one that is not a regular file, such as a link to `/dev/zero`, or one

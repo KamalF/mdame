@@ -299,17 +299,16 @@ fn cookie_has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {
         .any(|(key, value)| key == name && same_secret(value, token))
 }
 
-/// `--read-only`. After the guard: a request without the token learns
-/// nothing.
-async fn refuse_writes(
+/// `--read-only` refuses each request that a read-only page never sends:
+/// the writes, and the preview of the editor, which renders text that the
+/// client sends and so can keep a core busy for hours. After the guard: a
+/// request without the token learns nothing.
+async fn refuse_edits(
     State(app): State<Arc<AppState>>,
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let reads = req.method() == Method::GET
-        || req.method() == Method::HEAD
-        // The preview writes nothing.
-        || req.uri().path() == "/api/render";
+    let reads = req.method() == Method::GET || req.method() == Method::HEAD;
     if app.read_only && !reads {
         return Err(ApiError::Forbidden(
             "mdame is read-only: restart it without --read-only to change files",
@@ -774,7 +773,7 @@ pub fn router(app_state: Arc<AppState>) -> Router {
         .route("/ws", get(ws::handler))
         .layer(middleware::from_fn_with_state(
             app_state.clone(),
-            refuse_writes,
+            refuse_edits,
         ))
         .layer(middleware::from_fn_with_state(app_state.clone(), guard))
         .layer(middleware::from_fn(security_headers))

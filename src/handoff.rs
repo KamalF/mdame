@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -25,7 +26,7 @@ use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_
 use crate::config::make_private;
 use crate::error::io_message;
 use crate::token::new_token;
-use crate::workspace::in_git_or_mdame;
+use crate::workspace::{fd_path, in_git_or_mdame};
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
 /// at most, and 24 KiB once escaped in JSON.
@@ -282,7 +283,7 @@ async fn answer(mut stream: UnixStream, app: Arc<AppState>) {
         return;
     }
     let reply = match timeout(SERVER_WAIT, read_line(&mut stream)).await {
-        Ok(Ok(line)) => reply(&app, &line).await,
+        Ok(Ok(line)) => reply(app, &line).await,
         Ok(Err(error)) => Reply::Refused(io_message(&error)),
         Err(_) => Reply::Refused(format!("no request within {} s", SERVER_WAIT.as_secs())),
     };
@@ -370,18 +371,19 @@ async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     Ok(line)
 }
 
-async fn reply(app: &AppState, line: &[u8]) -> Reply {
+async fn reply(app: Arc<AppState>, line: &[u8]) -> Reply {
     let request: Request = match serde_json::from_slice(line) {
         Ok(request) => request,
         Err(error) => return Reply::Refused(format!("not a request: {error}")),
     };
-    let root = app.workspace.root.clone();
     let life = if request.print {
         PRINTED_CODE_LIFE
     } else {
         OPENED_CODE_LIFE
     };
-    let resolved = tokio::task::spawn_blocking(move || resolve(&root, &request.path)).await;
+    let served = app.clone();
+    let resolved =
+        tokio::task::spawn_blocking(move || resolve(&served.workspace.dir, &request.path)).await;
     let (page, shown) = match resolved {
         Ok(Ok(resolved)) => resolved,
         Ok(Err(reason)) => return Reply::Refused(reason),
@@ -403,17 +405,34 @@ async fn reply(app: &AppState, line: &[u8]) -> Reply {
 }
 
 /// The page that shows the path that a client asked for, and the name of
-/// that path for the log.
-fn resolve(root: &Path, asked: &str) -> Result<(String, String), String> {
+/// that path for the log. `dir` is the root that this mdame serves.
+fn resolve(dir: &Dir, asked: &str) -> Result<(String, String), String> {
+    let root = root_now(dir)
+        .map_err(|error| format!("the folder of this mdame: {}", io_message(&error)))?;
     let path =
         fs::canonicalize(asked).map_err(|error| format!("{asked}: {}", io_message(&error)))?;
     let is_file = fs::metadata(&path).is_ok_and(|metadata| metadata.is_file());
-    let page = page(root, &path, is_file)?;
-    let shown = match path.strip_prefix(root) {
+    let page = page(&root, &path, is_file)?;
+    let shown = match path.strip_prefix(&root) {
         Ok(relative) if !relative.as_os_str().is_empty() => relative,
-        _ => root,
+        _ => &root,
     };
     Ok((page, shown.display().to_string()))
+}
+
+/// Where the root is now: the path of the start may now lead to another
+/// folder, and the files that mdame serves are those of `dir`. A deleted
+/// root gives `NotFound`.
+fn root_now(dir: &Dir) -> io::Result<PathBuf> {
+    let root = fd_path(dir)?;
+    // macOS names a deleted file by its old path, which a new folder may
+    // have now. Not every file system gives a deleted folder a link count
+    // of 0.
+    let (now, served) = (rustix::fs::stat(&root)?, rustix::fs::fstat(dir)?);
+    if (now.st_dev, now.st_ino) != (served.st_dev, served.st_ino) {
+        return Err(io::Error::new(ErrorKind::NotFound, "deleted"));
+    }
+    Ok(root)
 }
 
 /// The page that shows `path`, a canonical path: the root folder, or a file

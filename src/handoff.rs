@@ -26,7 +26,7 @@ use tokio::time::timeout;
 use crate::app::{self, Access, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
 use crate::config::make_private;
 use crate::error::io_message;
-use crate::token::{new_token, read_token, same_secret, token_path};
+use crate::token::{is_refusal, new_token, read_token, same_secret, token_path};
 use crate::workspace::{fd_path, in_git_or_mdame};
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
@@ -61,8 +61,25 @@ pub enum Reply {
     Refused(String),
 }
 
+/// What the running mdames answer to a command.
+#[derive(Debug, PartialEq)]
+pub enum Found {
+    /// The URL of the first mdame that serves the path.
+    Url(String),
+    /// None serves the path, and one or more refused the token: they hold
+    /// another token, and one of them may serve the path.
+    TokenRefused,
+    /// None serves the path.
+    Unserved,
+}
+
 /// The folder of the sockets in the state folder, one per running mdame.
 const INSTANCES: &str = "instances";
+
+/// The refusal of a request without the current token. It names no secret,
+/// as the 403 of the HTTP requests. The command tells it from the other
+/// refusals by this text.
+const WRONG_TOKEN: &str = "missing or wrong token";
 
 /// Whether the command asks for no server of its own: a port, an address
 /// or `--read-only` each need a new mdame.
@@ -73,7 +90,7 @@ pub fn may_hand_off(args: &Args) -> bool {
 /// Opens the path of `args` in a running mdame that serves it, if the
 /// command may hand off. `Ok(true)` if one did. With `--reuse`, no mdame
 /// that serves it is an error, and so is a token file that the command
-/// cannot read: no mdame takes a request without the token.
+/// cannot read or refuses: no mdame takes a request without the token.
 pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
     if !may_hand_off(args) {
         return Ok(false);
@@ -84,41 +101,55 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
     let print = args.no_open || !app::can_show_browser();
     let file = token_path(state_dir);
-    let url = match read_token(&file) {
+    let found = match read_token(&file) {
         Ok(token) => find(state_dir, &path, &token, print).await,
         // Each mdame that keeps its token has this file, and a mdame with a
         // token of one run refuses each request: none can take this one.
         Err(error) if error.kind() == ErrorKind::NotFound => {
             tracing::debug!("no handoff: {}: {}", file.display(), io_message(&error));
-            None
+            Found::Unserved
         }
         Err(error) => {
             let reason = format!("{}: {}", file.display(), io_message(&error));
-            if args.reuse {
-                return Err(format!(
-                    "let this command read the token, then try again: {reason}"
-                ));
+            if !args.reuse {
+                // The start that comes next warns about the same file.
+                tracing::debug!("no handoff: {reason}");
+                return Ok(false);
             }
-            // The start that comes next warns about the same file.
-            tracing::debug!("no handoff: {reason}");
-            return Ok(false);
+            // A refusal names what to do with the file already.
+            if is_refusal(&error) {
+                return Err(reason);
+            }
+            return Err(format!(
+                "let this command read the token, then try again: {reason}"
+            ));
         }
     };
-    if let Some(url) = url {
-        show(&url, &path, print, args.no_open);
-        return Ok(true);
+    match found {
+        Found::Url(url) => {
+            show(&url, &path, print, args.no_open);
+            Ok(true)
+        }
+        _ if !args.reuse => Ok(false),
+        Found::TokenRefused => Err(format!(
+            "if a mdame serves {}, restart it first: a running mdame refused \
+             the token, which changed after that mdame started",
+            place(&path)
+        )),
+        Found::Unserved => Err(format!(
+            "start mdame in {} first: no running mdame serves it",
+            place(&path)
+        )),
     }
-    if !args.reuse {
-        return Ok(false);
-    }
-    let place = if path.is_dir() {
+}
+
+/// Where a mdame serves `path`, a canonical path, for a message.
+fn place(path: &Path) -> String {
+    if path.is_dir() {
         path.display().to_string()
     } else {
         format!("a folder that holds {}", path.display())
-    };
-    Err(format!(
-        "start mdame in {place} first: no running mdame serves it"
-    ))
+    }
 }
 
 /// Opens the browser on `url`, as a first start does, or prints it if
@@ -147,17 +178,23 @@ fn origin(url: &str) -> &str {
 /// Asks each running mdame for a URL that opens `path`: the first that
 /// serves it answers. `token` is the token of the state folder, which each
 /// mdame checks. `print` says that the command prints the URL.
-pub async fn find(state_dir: &Path, path: &Path, token: &str, print: bool) -> Option<String> {
+pub async fn find(state_dir: &Path, path: &Path, token: &str, print: bool) -> Found {
     let Some(path) = path.to_str() else {
         tracing::debug!("no handoff: the path is not UTF-8");
-        return None;
+        return Found::Unserved;
     };
+    let mut found = Found::Unserved;
     for (port, socket) in sockets(&state_dir.join(INSTANCES)) {
         let shown = socket.display();
         match ask(&socket, path, token, print).await {
-            Ok(Reply::Url(url)) if is_url_of(port, &url) => return Some(url),
+            Ok(Reply::Url(url)) if is_url_of(port, &url) => return Found::Url(url),
             Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of that mdame: {url}"),
-            Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
+            Ok(Reply::Refused(reason)) => {
+                tracing::debug!("{shown}: {reason}");
+                if reason == WRONG_TOKEN {
+                    found = Found::TokenRefused;
+                }
+            }
             // It may belong to a live process of another user: it stays.
             Err(error) if error.kind() == ErrorKind::PermissionDenied => {
                 tracing::warn!("{shown}: skipped: {}", io_message(&error));
@@ -169,7 +206,7 @@ pub async fn find(state_dir: &Path, path: &Path, token: &str, print: bool) -> Op
             Err(error) => tracing::debug!("{shown}: skipped: {}", io_message(&error)),
         }
     }
-    None
+    found
 }
 
 /// Whether `url` is a page of the mdame on `port`. A page on another port
@@ -453,10 +490,9 @@ fn is_token(access: &Access, token: &str) -> bool {
         .is_none_or(|current| same_secret(token, current))
 }
 
-/// Names no secret, as the 403 of the HTTP requests.
 fn wrong_token() -> Reply {
-    tracing::debug!("handoff: refused: missing or wrong token");
-    Reply::Refused("missing or wrong token".into())
+    tracing::debug!("handoff: refused: {WRONG_TOKEN}");
+    Reply::Refused(WRONG_TOKEN.into())
 }
 
 /// The page that shows the path that a client asked for, and the name of

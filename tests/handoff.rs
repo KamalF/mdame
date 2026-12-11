@@ -9,7 +9,7 @@ use axum::http::{StatusCode, header};
 use clap::Parser;
 use common::{HOST, send_to};
 use mdame::app::{Access, AppState, Args, OPENED_CODE_LIFE, PRINTED_CODE_LIFE};
-use mdame::handoff::{self, LINE_LIMIT, Reply};
+use mdame::handoff::{self, Found, LINE_LIMIT, Reply};
 use mdame::server::router;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -48,7 +48,10 @@ fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
 
 /// The URL that a command finds for `path`, with the state folder `dir`.
 async fn find(dir: &TempDir, path: &Path) -> Option<String> {
-    handoff::find(dir.path(), path, TOKEN, false).await
+    match handoff::find(dir.path(), path, TOKEN, false).await {
+        Found::Url(url) => Some(url),
+        _ => None,
+    }
 }
 
 fn ws(dir: &TempDir, path: &str) -> PathBuf {
@@ -242,7 +245,7 @@ async fn a_socket_path_too_long_turns_the_handoff_off() {
     let state_dir = dir.path().join("a".repeat(100));
     assert_eq!(handoff::listen(&state_dir, state), None);
     let found = handoff::find(&state_dir, &ws(&dir, "a.md"), TOKEN, false).await;
-    assert_eq!(found, None);
+    assert_eq!(found, Found::Unserved);
 }
 
 fn chmod(path: &Path, mode: u32) {
@@ -345,7 +348,11 @@ async fn only_a_url_on_the_port_of_the_socket_opens() {
     for (url, opens) in cases {
         answer_once(&socket, url);
         let found = handoff::find(dir.path(), dir.path(), TOKEN, false).await;
-        assert_eq!(found.as_deref(), opens.then_some(url), "{url}");
+        let expected = match opens {
+            true => Found::Url(url.into()),
+            false => Found::Unserved,
+        };
+        assert_eq!(found, expected, "{url}");
     }
 }
 
@@ -448,8 +455,11 @@ async fn a_request_with_the_current_token_gets_its_url() {
 }
 
 /// A command that cannot read the token file asks no mdame: a plain one
-/// starts a new mdame, and `--reuse` fails. A missing file means that no
-/// mdame keeps its token, so none can take the request.
+/// starts a new mdame, and `--reuse` fails. If the open fails, `--reuse`
+/// asks for the right to read the file. A file that the checks of a start
+/// refuse gets the reason of the check alone, which says what to do. A
+/// missing file means that no mdame keeps its token, so none can take the
+/// request.
 #[tokio::test]
 async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
     let (dir, state, _instances) = running(&[("a.md", b"")]);
@@ -461,15 +471,62 @@ async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
         command(&["--no-open", "--reuse", path]),
     );
     let token = dir.path().join("token");
+    let shown = token.display();
     let fails = async |expected: &str| {
         assert_eq!(handoff::hand_off(&plain, dir.path()).await, Ok(false));
         let error = handoff::hand_off(&reuse, dir.path()).await.unwrap_err();
         assert!(error.starts_with(expected), "{error}");
     };
-    // The check of a start refuses a token file that others can read.
+    // The checks of a start refuse a token file that others can read, and
+    // a link.
     chmod(&token, 0o644);
-    fails("let this command read the token, then try again: ").await;
+    fails(&format!(
+        "{shown}: delete this file, then start mdame again: others can read it"
+    ))
+    .await;
+    let target = dir.path().join("target");
+    fs::rename(&token, &target).unwrap();
+    chmod(&target, 0o600);
+    std::os::unix::fs::symlink(&target, &token).unwrap();
+    fails(&format!(
+        "{shown}: delete this link, then start mdame again: the token must be a file"
+    ))
+    .await;
+    fs::remove_file(&token).unwrap();
+    fs::rename(&target, &token).unwrap();
+    chmod(&token, 0o000);
+    // Root opens it anyway.
+    if fs::read(&token).is_err() {
+        fails(&format!(
+            "let this command read the token, then try again: {shown}: Permission denied"
+        ))
+        .await;
+    }
     fs::remove_file(&token).unwrap();
     fails("start mdame in a folder that holds ").await;
     assert!(state.access.lock().unwrap().open_codes.is_empty());
+}
+
+/// A mdame refuses each request once the token file holds another token,
+/// such as after a theft at another mdame, which wrote a new token there.
+/// That mdame may serve the path: `--reuse` must not say that none does.
+/// A mdame that serves the path still wins.
+#[tokio::test]
+async fn reuse_asks_to_restart_a_mdame_that_refused_the_token() {
+    let (dir, _state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    fs::write(dir.path().join("token"), "fedcba9876543210fedcba9876543210").unwrap();
+    let expected = format!(
+        "if a mdame serves a folder that holds {}, restart it first: a running \
+         mdame refused the token, which changed after that mdame started",
+        path.display()
+    );
+    assert_eq!(reuse(&dir, &path).await, Err(expected));
+    let plain = ["mdame", "--no-open", path.to_str().unwrap()];
+    let plain = Args::try_parse_from(plain).unwrap();
+    assert_eq!(handoff::hand_off(&plain, dir.path()).await, Ok(false));
+
+    let url = "http://127.0.0.1:5000/view/a.md?c=x";
+    answer_once(&instances.join("5000.sock"), url);
+    assert_eq!(reuse(&dir, &path).await, Ok(true));
 }

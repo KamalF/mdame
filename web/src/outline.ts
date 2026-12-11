@@ -1,4 +1,5 @@
 import { blockOf, type Block, type Mark } from "./changes.ts";
+import { isShown } from "./shown.ts";
 import { load, store } from "./storage.ts";
 import { layoutWide } from "./wide.ts";
 import { currentWidth } from "./width.ts";
@@ -194,7 +195,7 @@ export function layoutOutline() {
   layoutWide(article);
   const origin = pane.getBoundingClientRect().top - pane.scrollTop;
   tops = shown.entries.map(({ element }) =>
-    element.checkVisibility() ? element.getBoundingClientRect().top - origin : null,
+    isShown(element) ? element.getBoundingClientRect().top - origin : null,
   );
   spy();
 }

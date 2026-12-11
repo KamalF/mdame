@@ -14,6 +14,7 @@ import * as preview from "./preview.ts";
 import * as revisions from "./revisions.ts";
 import { type Anchor, anchorTable, lineToTop, topToLine } from "./scrollsync.ts";
 import { type Queue, serial } from "./serial.ts";
+import { isShown } from "./shown.ts";
 import { spellcheck } from "./spellcheck.ts";
 import { setupSplit } from "./split.ts";
 import { load, store } from "./storage.ts";
@@ -283,7 +284,7 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
       const blocks = [...pane.querySelectorAll("[data-sourcepos]")]
         // The content of a closed <details> may keep a box, laid out as if
         // the block were open: its top would be an anchor out of order.
-        .filter((el) => el.checkVisibility())
+        .filter(isShown)
         .map((el) => ({
           line: parseInt(el.getAttribute("data-sourcepos")!),
           top: el.getBoundingClientRect().top - origin,
@@ -356,7 +357,7 @@ export function topLine(): number | undefined {
  * without one, its scrollTop reads 0. */
 function measureTop(current: Open) {
   const { view } = current;
-  if (!view.dom.checkVisibility()) return;
+  if (!isShown(view.dom)) return;
   // 1 px down: the line that the editor scrolled to the top may start a
   // fraction of a pixel below the edge.
   current.top =

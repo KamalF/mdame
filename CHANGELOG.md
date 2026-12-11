@@ -66,7 +66,9 @@
   the folders that lead to it, as well as reads of the state folder. An agent
   that can write there can get the token: a socket of its own gets it from
   your next `mdame PATH`, and a token file of its own becomes the token at the
-  next start, as in 0.2.3.
+  next start, as in 0.2.3. Keep its `mdame` in the sandbox too, where
+  `--reuse` fails: a `mdame` command that can read the token gives its caller
+  a code in any URL that it prints, and the code gives the token.
 
 ## 0.2.3 - 2026-11-19
 

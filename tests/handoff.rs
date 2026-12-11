@@ -456,10 +456,10 @@ async fn a_request_with_the_current_token_gets_its_url() {
 
 /// A command that cannot read the token file asks no mdame: a plain one
 /// starts a new mdame, and `--reuse` fails. If the open fails, `--reuse`
-/// asks for the right to read the file. A file that the checks of a start
-/// refuse gets the reason of the check alone, which says what to do. A
-/// missing file means that no mdame keeps its token, so none can take the
-/// request.
+/// asks the user to open the path, and not to let the command read the
+/// file: a command that reads it gives its caller a code. A file that the
+/// checks of a start refuse gets the reason of the check alone, which says
+/// what to do.
 #[tokio::test]
 async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
     let (dir, state, _instances) = running(&[("a.md", b"")]);
@@ -498,13 +498,41 @@ async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
     // Root opens it anyway.
     if fs::read(&token).is_err() {
         fails(&format!(
-            "let this command read the token, then try again: {shown}: Permission denied"
+            "open {path} in mdame yourself: this command cannot read the token, \
+             which a running mdame needs and which a sandboxed agent must not \
+             get: {shown}: Permission denied"
         ))
         .await;
     }
-    fs::remove_file(&token).unwrap();
-    fails("start mdame in a folder that holds ").await;
     assert!(state.access.lock().unwrap().open_codes.is_empty());
+}
+
+/// Deleting the token file revokes the token, so a running mdame may have
+/// no file. The command then asks each mdame with an empty token, which
+/// each refuses: `--reuse` must not say that no mdame serves the path, and
+/// a plain command starts a new mdame. With no mdame, none serves it.
+#[tokio::test]
+async fn reuse_asks_to_restart_a_mdame_when_the_token_file_is_gone() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    fs::remove_file(dir.path().join("token")).unwrap();
+    let expected = format!(
+        "if a mdame serves a folder that holds {}, restart it first: a running \
+         mdame refused the token, which changed after that mdame started",
+        path.display()
+    );
+    assert_eq!(reuse(&dir, &path).await, Err(expected));
+    let plain = ["mdame", "--no-open", path.to_str().unwrap()];
+    let plain = Args::try_parse_from(plain).unwrap();
+    assert_eq!(handoff::hand_off(&plain, dir.path()).await, Ok(false));
+    assert!(state.access.lock().unwrap().open_codes.is_empty());
+
+    fs::remove_file(instances.join("4891.sock")).unwrap();
+    let error = reuse(&dir, &path).await.unwrap_err();
+    assert!(
+        error.ends_with(" first: no running mdame serves it"),
+        "{error}"
+    );
 }
 
 /// A mdame refuses each request once the token file holds another token,

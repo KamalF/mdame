@@ -91,6 +91,7 @@ pub fn may_hand_off(args: &Args) -> bool {
 /// command may hand off. `Ok(true)` if one did. With `--reuse`, no mdame
 /// that serves it is an error, and so is a token file that the command
 /// cannot read or refuses: no mdame takes a request without the token.
+/// A missing token file is not such an error: the command still asks.
 pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
     if !may_hand_off(args) {
         return Ok(false);
@@ -101,13 +102,14 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
     let print = args.no_open || !app::can_show_browser();
     let file = token_path(state_dir);
-    let found = match read_token(&file) {
-        Ok(token) => find(state_dir, &path, &token, print).await,
-        // Each mdame that keeps its token has this file, and a mdame with a
-        // token of one run refuses each request: none can take this one.
+    let token = match read_token(&file) {
+        Ok(token) => token,
+        // The user may delete the file to revoke the token, so a mdame may
+        // run with no file. Each mdame refuses the empty token: `--reuse`
+        // then asks to restart it, rather than say that none runs.
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            tracing::debug!("no handoff: {}: {}", file.display(), io_message(&error));
-            Found::Unserved
+            tracing::debug!("{}: {}", file.display(), io_message(&error));
+            String::new()
         }
         Err(error) => {
             let reason = format!("{}: {}", file.display(), io_message(&error));
@@ -120,12 +122,18 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
             if is_refusal(&error) {
                 return Err(reason);
             }
+            // The message must not ask to let the command read the file: a
+            // command that reads it gives its caller, such as an agent, a
+            // code in the URL that it prints, and the code gives the token.
             return Err(format!(
-                "let this command read the token, then try again: {reason}"
+                "open {} in mdame yourself: this command cannot read the token, \
+                 which a running mdame needs and which a sandboxed agent must \
+                 not get: {reason}",
+                path.display()
             ));
         }
     };
-    match found {
+    match find(state_dir, &path, &token, print).await {
         Found::Url(url) => {
             show(&url, &path, print, args.no_open);
             Ok(true)

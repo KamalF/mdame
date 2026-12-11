@@ -92,7 +92,9 @@ An agent can also show you a file: `mdame --reuse docs/plan.md` opens it in a
 new tab of the mdame that serves the project, then exits. If no mdame serves
 the file, the command fails, instead of starting a server that would outlive
 the agent's command. To tell Claude Code, add a line such as this one to your
-`CLAUDE.md`: "To show me a markdown file, run `mdame --reuse <file>`."
+`CLAUDE.md`: "To show me a markdown file, run `mdame --reuse <file>`." Add it
+only for an agent that runs without a sandbox: in a sandbox set up as below,
+`--reuse` fails, and the agent must not run `mdame` outside that sandbox.
 
 Each request to mdame needs a token, so that other programs on your machine
 cannot change your files through it. An agent that can read the token can use
@@ -106,9 +108,12 @@ hold the token too, and give it a PID namespace of its own: the URL that mdame
 opens is on the command line of your browser for a moment, with a code that
 stands for the token. The sockets that `--reuse` uses are in the state folder,
 and a socket gives a code only to a command that sends the token: an agent in
-such a sandbox cannot use `--reuse`. Only you may write in the folders that
-lead to the state folder: another account that can write in one can get the
-token, as for OpenSSH keys.
+such a sandbox cannot use `--reuse`. Keep its `mdame` in the sandbox all the
+same, and do not approve a retry outside it: a `mdame` command that can read
+the token gives its caller a code in any URL that it prints, such as with
+`--no-open`, and the code gives the token. Only you may write in the folders
+that lead to the state folder: another account that can write in one can get
+the token, as for OpenSSH keys.
 
 ## Usage
 
@@ -127,9 +132,9 @@ file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
 only to a mdame of the same user, and a mdame answers only the commands of
 that user: the system tells each one who runs the other. The command must
 also send the token: if it cannot read it, it starts a new mdame, and with
-`--reuse` it fails. If the token changed after a mdame started, such as when
-you deleted the token file and started another mdame, that mdame refuses the
-command too: restart it.
+`--reuse` it fails. If the token file no longer holds the token of a running
+mdame, such as after you deleted the file, that mdame refuses the command too:
+restart it.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

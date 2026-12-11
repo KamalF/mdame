@@ -129,6 +129,51 @@ async fn the_url_encodes_a_space_and_a_hash() {
     assert!(url.contains("/view/a%20b%231.md?c="), "{url}");
 }
 
+/// The `--reuse` command for `path`, with the state folder `dir`.
+async fn reuse(dir: &TempDir, path: &Path) -> Result<bool, String> {
+    let reuse = ["mdame", "--no-open", "--reuse", path.to_str().unwrap()];
+    let reuse = Args::try_parse_from(reuse).unwrap();
+    handoff::hand_off(&reuse, dir.path()).await
+}
+
+/// mdame serves the folder that it opened, wherever it is now. A new
+/// folder at the old path is not that folder: a URL there would show and
+/// edit the files of the old one.
+#[tokio::test]
+async fn a_moved_root_serves_its_new_path_and_not_the_old_one() {
+    let (dir, _state, instances) = running(&[("a.md", b"# OLD\n")]);
+    fs::rename(dir.path().join("ws"), dir.path().join("ws.bak")).unwrap();
+    fs::create_dir(dir.path().join("ws")).unwrap();
+    fs::write(dir.path().join("ws/a.md"), "# NEW\n").unwrap();
+
+    let new = ws(&dir, "a.md");
+    let reply = ask(&instances, &new).await;
+    assert!(matches!(reply, Reply::Refused(_)), "{reply:?}");
+    assert!(reuse(&dir, &new).await.is_err());
+    let moved = dir.path().join("ws.bak/a.md").canonicalize().unwrap();
+    let url = find(&dir, &moved).await.unwrap();
+    assert!(url.contains("/view/a.md?c="), "{url}");
+}
+
+/// A deleted root serves no path: the command starts a new mdame, or
+/// `--reuse` fails, rather than open a tab that finds no file.
+#[tokio::test]
+async fn a_deleted_root_serves_no_path() {
+    let (dir, _state, instances) = running(&[("a.md", b"# OLD\n")]);
+    fs::remove_dir_all(dir.path().join("ws")).unwrap();
+    fs::create_dir(dir.path().join("ws")).unwrap();
+    fs::write(dir.path().join("ws/a.md"), "# NEW\n").unwrap();
+
+    for path in [ws(&dir, "a.md"), ws(&dir, "")] {
+        let reply = ask(&instances, &path).await;
+        let Reply::Refused(reason) = reply else {
+            panic!("{path:?}: {reply:?}");
+        };
+        assert!(reason.starts_with("the folder of this mdame"), "{reason}");
+        assert!(reuse(&dir, &path).await.is_err(), "{path:?}");
+    }
+}
+
 /// No mdame listens on a socket left by a crash or a Ctrl+C. The command
 /// removes nothing: a link may lead `instances` to other files, and a mdame
 /// that starts on that port may have made the socket a moment ago.

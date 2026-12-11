@@ -72,6 +72,14 @@ pub(crate) fn read_token(path: &Path) -> io::Result<String> {
     token_of(file)
 }
 
+/// Whether `error`, from `read_token`, refuses the file, with what to do
+/// in its reason, rather than says that the OS could not open or read it.
+/// `read_token` makes each refusal itself, and the OS gives each other
+/// error with its code.
+pub(crate) fn is_refusal(error: &io::Error) -> bool {
+    error.raw_os_error().is_none()
+}
+
 /// The token of the open `file`: a private regular file of this account.
 fn token_of(file: File) -> io::Result<String> {
     let refused = |kind, why| Err(io::Error::new(kind, why));
@@ -250,6 +258,35 @@ mod tests {
         chmod(&path, 0o600);
         let error = kept_token(dir.path()).unwrap_err();
         assert!(error.ends_with(": it is not a file"), "{error}");
+    }
+
+    /// A refusal says what to do with the file, so the handoff adds no
+    /// advice of its own to it.
+    #[test]
+    fn a_refusal_is_told_from_an_error_of_the_os() {
+        let dir = crate::workspace::tempdir();
+        let path = dir.path().join(TOKEN);
+        let missing = read_token(&path).unwrap_err();
+        assert!(!is_refusal(&missing), "{missing}");
+
+        fs::write(&path, "secret").unwrap();
+        for mode in [0o600, 0o644] {
+            chmod(&path, mode);
+            let refused = read_token(&path).unwrap_err();
+            assert!(is_refusal(&refused), "{mode:o}: {refused}");
+        }
+        let elsewhere = dir.path().join("elsewhere");
+        fs::rename(&path, &elsewhere).unwrap();
+        symlink(&elsewhere, &path).unwrap();
+        let link = read_token(&path).unwrap_err();
+        assert!(is_refusal(&link), "{link}");
+
+        chmod(&elsewhere, 0o000);
+        // Root opens it anyway.
+        if fs::read(&elsewhere).is_err() {
+            let denied = read_token(&elsewhere).unwrap_err();
+            assert!(!is_refusal(&denied), "{denied}");
+        }
     }
 
     /// A folder above that others can write in keeps the token: see

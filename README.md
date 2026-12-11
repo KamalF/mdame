@@ -127,7 +127,9 @@ file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
 only to a mdame of the same user, and a mdame answers only the commands of
 that user: the system tells each one who runs the other. The command must
 also send the token: if it cannot read it, it starts a new mdame, and with
-`--reuse` it fails.
+`--reuse` it fails. If the token changed after a mdame started, such as when
+you deleted the token file and started another mdame, that mdame refuses the
+command too: restart it.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

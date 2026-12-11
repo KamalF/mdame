@@ -26,7 +26,7 @@ use tokio::time::timeout;
 use crate::app::{self, Access, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
 use crate::config::make_private;
 use crate::error::io_message;
-use crate::token::{is_refusal, new_token, read_token, same_secret, token_path};
+use crate::token::{new_token, read_token, refused_because, same_secret, token_path};
 use crate::workspace::{fd_path, in_git_or_mdame};
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
@@ -103,37 +103,23 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
     let print = args.no_open || !app::can_show_browser();
     let file = token_path(state_dir);
     let token = match read_token(&file) {
-        Ok(token) => token,
+        Ok(token) => Some(token),
         // The user may delete the file to revoke the token, so a mdame may
         // run with no file. Each mdame refuses the empty token: `--reuse`
         // then asks to restart it, rather than say that none runs.
         Err(error) if error.kind() == ErrorKind::NotFound => {
             tracing::debug!("{}: {}", file.display(), io_message(&error));
-            String::new()
+            None
         }
-        Err(error) => {
-            let reason = format!("{}: {}", file.display(), io_message(&error));
-            if !args.reuse {
-                // The start that comes next warns about the same file.
-                tracing::debug!("no handoff: {reason}");
-                return Ok(false);
-            }
-            // A refusal names what to do with the file already.
-            if is_refusal(&error) {
-                return Err(reason);
-            }
-            // The message must not ask to let the command read the file: a
-            // command that reads it gives its caller, such as an agent, a
-            // code in the URL that it prints, and the code gives the token.
-            return Err(format!(
-                "open {} in mdame yourself: this command cannot read the token, \
-                 which a running mdame needs and which a sandboxed agent must \
-                 not get: {reason}",
-                path.display()
-            ));
+        Err(error) if !args.reuse => {
+            // The start that comes next warns about the same file.
+            tracing::debug!("no handoff: {}: {}", file.display(), io_message(&error));
+            return Ok(false);
         }
+        Err(error) => return Err(unusable_token(&path, &file, &error)),
     };
-    match find(state_dir, &path, &token, print).await {
+    let sent = token.as_deref().unwrap_or_default();
+    match find(state_dir, &path, sent, print).await {
         Found::Url(url) => {
             show(&url, &path, print, args.no_open);
             Ok(true)
@@ -144,11 +130,48 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
              the token, which changed after that mdame started",
             place(&path)
         )),
+        // A sandbox may put an empty folder in place of the state folder,
+        // which the command cannot tell from a state folder where no mdame
+        // ran.
+        Found::Unserved if token.is_none() => Err(format!(
+            "open {} in mdame yourself, or start mdame {}: this command found \
+             no token and no mdame to ask, maybe because a sandbox hides the \
+             state folder {}",
+            path.display(),
+            if path.is_dir() {
+                "in it"
+            } else {
+                "in a folder that holds it"
+            },
+            state_dir.display()
+        )),
         Found::Unserved => Err(format!(
             "start mdame in {} first: no running mdame serves it",
             place(&path)
         )),
     }
+}
+
+/// The error of `--reuse` for a token `file` that the command cannot open,
+/// or that a check refuses. It does not ask to let the command read the
+/// file: a command that reads it gives its caller, such as an agent, a code
+/// in the URL that it prints, and the code gives the token. Nor does it ask
+/// to delete a refused file: a start warns about that file already, and a
+/// sandbox may put a file such as `/dev/null` in place of a good one, whose
+/// deletion would lock every browser out.
+fn unusable_token(path: &Path, file: &Path, error: &io::Error) -> String {
+    let (path, file) = (path.display(), file.display());
+    if let Some(why) = refused_because(error) {
+        return format!(
+            "open {path} in mdame yourself: this command cannot use the token file {file}: {why}"
+        );
+    }
+    format!(
+        "open {path} in mdame yourself: this command cannot read the token, \
+         which a running mdame needs and which a sandboxed agent must not \
+         get: {file}: {}",
+        io_message(error)
+    )
 }
 
 /// Where a mdame serves `path`, a canonical path, for a message.

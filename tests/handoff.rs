@@ -455,11 +455,12 @@ async fn a_request_with_the_current_token_gets_its_url() {
 }
 
 /// A command that cannot read the token file asks no mdame: a plain one
-/// starts a new mdame, and `--reuse` fails. If the open fails, `--reuse`
-/// asks the user to open the path, and not to let the command read the
-/// file: a command that reads it gives its caller a code. A file that the
-/// checks of a start refuse gets the reason of the check alone, which says
-/// what to do.
+/// starts a new mdame, and `--reuse` fails. It asks the user to open the
+/// path, and not to let the command read the file: a command that reads it
+/// gives its caller a code. A file that the checks of a start refuse gets
+/// their reason, without their advice to delete the file: the running
+/// mdame gave it at its start, and a sandbox may put such a file in place
+/// of a good one, such as `/dev/null`, which a FIFO stands for here.
 #[tokio::test]
 async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
     let (dir, state, _instances) = running(&[("a.md", b"")]);
@@ -477,21 +478,25 @@ async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
         let error = handoff::hand_off(&reuse, dir.path()).await.unwrap_err();
         assert!(error.starts_with(expected), "{error}");
     };
-    // The checks of a start refuse a token file that others can read, and
-    // a link.
+    let refused = |why: &str| {
+        format!(
+            "open {path} in mdame yourself: this command cannot use the token file {shown}: {why}"
+        )
+    };
+    // The checks of a start refuse a token file that others can read, a
+    // link and a file that is not a regular file.
     chmod(&token, 0o644);
-    fails(&format!(
-        "{shown}: delete this file, then start mdame again: others can read it"
-    ))
-    .await;
+    fails(&refused("others can read it")).await;
     let target = dir.path().join("target");
     fs::rename(&token, &target).unwrap();
     chmod(&target, 0o600);
     std::os::unix::fs::symlink(&target, &token).unwrap();
-    fails(&format!(
-        "{shown}: delete this link, then start mdame again: the token must be a file"
-    ))
-    .await;
+    fails(&refused("the token must be a file")).await;
+    fs::remove_file(&token).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&token).status();
+    assert!(made.unwrap().success());
+    chmod(&token, 0o600);
+    fails(&refused("it is not a file")).await;
     fs::remove_file(&token).unwrap();
     fs::rename(&target, &token).unwrap();
     chmod(&token, 0o000);
@@ -510,7 +515,8 @@ async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
 /// Deleting the token file revokes the token, so a running mdame may have
 /// no file. The command then asks each mdame with an empty token, which
 /// each refuses: `--reuse` must not say that no mdame serves the path, and
-/// a plain command starts a new mdame. With no mdame, none serves it.
+/// a plain command starts a new mdame. With no mdame to ask, the command
+/// cannot tell this state folder from one that a sandbox hides.
 #[tokio::test]
 async fn reuse_asks_to_restart_a_mdame_when_the_token_file_is_gone() {
     let (dir, state, instances) = running(&[("a.md", b"")]);
@@ -530,9 +536,37 @@ async fn reuse_asks_to_restart_a_mdame_when_the_token_file_is_gone() {
     fs::remove_file(instances.join("4891.sock")).unwrap();
     let error = reuse(&dir, &path).await.unwrap_err();
     assert!(
-        error.ends_with(" first: no running mdame serves it"),
+        error.contains(": this command found no token and no mdame to ask, "),
         "{error}"
     );
+}
+
+/// Claude Code's sandbox on Linux puts an empty folder in place of a folder
+/// that it denies, such as the state folder: the command finds no token and
+/// no socket, as on a machine where no mdame ran. `--reuse` must not say
+/// that no mdame runs, and asks first to open the path yourself. A plain
+/// command starts a new mdame.
+#[tokio::test]
+async fn reuse_with_an_empty_state_folder_asks_to_open_the_path() {
+    let (dir, _state, _instances) = running(&[("docs/a.md", b"")]);
+    let empty = common::tempdir();
+    let cases = [
+        (ws(&dir, "docs/a.md"), "in a folder that holds it"),
+        (ws(&dir, "docs"), "in it"),
+    ];
+    for (path, place) in cases {
+        let expected = format!(
+            "open {} in mdame yourself, or start mdame {place}: this command \
+             found no token and no mdame to ask, maybe because a sandbox \
+             hides the state folder {}",
+            path.display(),
+            empty.path().display()
+        );
+        assert_eq!(reuse(&empty, &path).await, Err(expected));
+        let plain = ["mdame", "--no-open", path.to_str().unwrap()];
+        let plain = Args::try_parse_from(plain).unwrap();
+        assert_eq!(handoff::hand_off(&plain, empty.path()).await, Ok(false));
+    }
 }
 
 /// A mdame refuses each request once the token file holds another token,

@@ -63,44 +63,60 @@ pub(crate) fn read_token(path: &Path) -> io::Result<String> {
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
         .open(path)
         .map_err(|error| match error.raw_os_error() {
-            Some(code) if code == Errno::LOOP.raw_os_error() => io::Error::new(
+            Some(code) if code == Errno::LOOP.raw_os_error() => refusal(
                 ErrorKind::InvalidData,
-                "delete this link, then start mdame again: the token must be a file",
+                "delete this link, then start mdame again",
+                "the token must be a file",
             ),
             _ => error,
         })?;
     token_of(file)
 }
 
-/// Whether `error`, from `read_token`, refuses the file, with what to do
-/// in its reason, rather than says that the OS could not open or read it.
-/// `read_token` makes each refusal itself, and the OS gives each other
-/// error with its code.
-pub(crate) fn is_refusal(error: &io::Error) -> bool {
-    error.raw_os_error().is_none()
+/// A token file that `read_token` refuses: what to do with it, then why.
+/// A start prints both.
+#[derive(Debug, thiserror::Error)]
+#[error("{advice}: {why}")]
+struct Refusal {
+    advice: &'static str,
+    why: &'static str,
+}
+
+fn refusal(kind: ErrorKind, advice: &'static str, why: &'static str) -> io::Error {
+    io::Error::new(kind, Refusal { advice, why })
+}
+
+/// Why `read_token` refused the file, without what to do with it, if the
+/// `error` is such a refusal rather than an error of the OS.
+pub(crate) fn refused_because(error: &io::Error) -> Option<&'static str> {
+    let refusal = error.get_ref()?.downcast_ref::<Refusal>()?;
+    Some(refusal.why)
 }
 
 /// The token of the open `file`: a private regular file of this account.
 fn token_of(file: File) -> io::Result<String> {
-    let refused = |kind, why| Err(io::Error::new(kind, why));
+    let refused = |kind, advice, why| Err(refusal(kind, advice, why));
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return refused(
             ErrorKind::InvalidData,
-            "delete it, then start mdame again: it is not a file",
+            "delete it, then start mdame again",
+            "it is not a file",
         );
     }
     if metadata.uid() != rustix::process::getuid().as_raw() {
         return refused(
             ErrorKind::PermissionDenied,
-            "delete this file, then start mdame again: it belongs to another account",
+            "delete this file, then start mdame again",
+            "it belongs to another account",
         );
     }
     if metadata.mode() & 0o077 != 0 {
         // Others may have read it already: only a new token is safe.
         return refused(
             ErrorKind::PermissionDenied,
-            "delete this file, then start mdame again: others can read it",
+            "delete this file, then start mdame again",
+            "others can read it",
         );
     }
     let mut bytes = Vec::new();
@@ -113,9 +129,10 @@ fn checked_token(token: String) -> io::Result<String> {
     if token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(token)
     } else {
-        Err(io::Error::new(
+        Err(refusal(
             ErrorKind::InvalidData,
-            "delete this file, then start mdame again: it holds no token",
+            "delete this file, then start mdame again",
+            "it holds no token",
         ))
     }
 }
@@ -260,32 +277,35 @@ mod tests {
         assert!(error.ends_with(": it is not a file"), "{error}");
     }
 
-    /// A refusal says what to do with the file, so the handoff adds no
-    /// advice of its own to it.
+    /// The handoff names why a check refused the file, without what to do
+    /// with it, and words an error of the OS itself. A sandbox may put
+    /// `/dev/null` in place of a token file that it denies.
     #[test]
     fn a_refusal_is_told_from_an_error_of_the_os() {
         let dir = crate::workspace::tempdir();
         let path = dir.path().join(TOKEN);
         let missing = read_token(&path).unwrap_err();
-        assert!(!is_refusal(&missing), "{missing}");
+        assert_eq!(refused_because(&missing), None, "{missing}");
 
         fs::write(&path, "secret").unwrap();
-        for mode in [0o600, 0o644] {
+        for (mode, why) in [(0o600, "it holds no token"), (0o644, "others can read it")] {
             chmod(&path, mode);
             let refused = read_token(&path).unwrap_err();
-            assert!(is_refusal(&refused), "{mode:o}: {refused}");
+            assert_eq!(refused_because(&refused), Some(why), "{mode:o}: {refused}");
         }
+        let null = read_token(Path::new("/dev/null")).unwrap_err();
+        assert_eq!(refused_because(&null), Some("it is not a file"));
         let elsewhere = dir.path().join("elsewhere");
         fs::rename(&path, &elsewhere).unwrap();
         symlink(&elsewhere, &path).unwrap();
         let link = read_token(&path).unwrap_err();
-        assert!(is_refusal(&link), "{link}");
+        assert_eq!(refused_because(&link), Some("the token must be a file"));
 
         chmod(&elsewhere, 0o000);
         // Root opens it anyway.
         if fs::read(&elsewhere).is_err() {
             let denied = read_token(&elsewhere).unwrap_err();
-            assert!(!is_refusal(&denied), "{denied}");
+            assert_eq!(refused_because(&denied), None, "{denied}");
         }
     }
 

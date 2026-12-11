@@ -7,8 +7,8 @@
 - `mdame PATH`, where a running mdame already serves `PATH`, opens a new tab
   on that mdame, then exits: no second server starts. A mdame serves its
   folder and each file in it, at any depth, and answers only the commands of
-  the same user. With `-p`, `-H` or `--read-only`, mdame always starts a new
-  server.
+  the same user that send its token. With `-p`, `-H` or `--read-only`, mdame
+  always starts a new server.
 - `--reuse` fails if no running mdame serves `PATH`, so that an agent can show
   you a file without a server that outlives its command.
 - `--read-only` refuses every change to the files, and the page offers no

@@ -15,14 +15,27 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-/// A mdame on 127.0.0.1:4891 with the token "secret", whose workspace is
+/// The token of the mdame of `running`, in the token file of its state
+/// folder too.
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+/// Puts `TOKEN` in the token file of the state folder `dir`, as a start
+/// does.
+fn keep_token(dir: &Path) {
+    let file = dir.join("token");
+    fs::write(&file, TOKEN).unwrap();
+    chmod(&file, 0o600);
+}
+
+/// A mdame on 127.0.0.1:4891 with the token `TOKEN`, whose workspace is
 /// `<dir>/ws`, and whose state folder is `<dir>`. Gives the folder of the
 /// sockets, `<dir>/instances`.
 fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
     let dir = common::tempdir();
+    keep_token(dir.path());
     let state = Arc::new(AppState {
         access: Mutex::new(Access {
-            token: Some("secret".into()),
+            token: Some(TOKEN.into()),
             open_codes: Vec::new(),
         }),
         ..common::workspace(dir.path(), files)
@@ -35,7 +48,7 @@ fn running(files: &[(&str, &[u8])]) -> (TempDir, Arc<AppState>, PathBuf) {
 
 /// The URL that a command finds for `path`, with the state folder `dir`.
 async fn find(dir: &TempDir, path: &Path) -> Option<String> {
-    handoff::find(dir.path(), path, false).await
+    handoff::find(dir.path(), path, TOKEN, false).await
 }
 
 fn ws(dir: &TempDir, path: &str) -> PathBuf {
@@ -44,7 +57,7 @@ fn ws(dir: &TempDir, path: &str) -> PathBuf {
 
 async fn ask(instances: &Path, path: &Path) -> Reply {
     let socket = instances.join("4891.sock");
-    handoff::ask(&socket, path.to_str().unwrap(), false)
+    handoff::ask(&socket, path.to_str().unwrap(), TOKEN, false)
         .await
         .unwrap()
 }
@@ -71,12 +84,14 @@ async fn a_file_in_the_root_gets_a_url_whose_code_opens_it() {
     let location = &response.headers()[header::LOCATION];
     assert_eq!(location, "http://127.0.0.1:4891/view/docs/plan.md");
     let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-    assert!(cookie.starts_with("mdame_token_4891=secret;"), "{cookie}");
+    assert!(
+        cookie.starts_with(&format!("mdame_token_4891={TOKEN};")),
+        "{cookie}"
+    );
 }
 
 /// A person may open a printed URL later, as the URL that a first start
-/// prints: its code lives as long. A command from before the field `print`
-/// sends none, and opens the URL.
+/// prints: its code lives as long. A request with no `print` opens the URL.
 #[tokio::test]
 async fn a_printed_url_gets_a_code_of_the_life_of_a_printed_url() {
     let (dir, state, instances) = running(&[("a.md", b"")]);
@@ -87,17 +102,8 @@ async fn a_printed_url_gets_a_code_of_the_life_of_a_printed_url() {
     assert_eq!(handoff::hand_off(&no_open, dir.path()).await, Ok(true));
     assert_eq!(life(), PRINTED_CODE_LIFE);
 
-    let mut stream = UnixStream::connect(instances.join("4891.sock"))
-        .await
-        .unwrap();
-    let request = serde_json::json!({ "path": path });
-    stream
-        .write_all(format!("{request}\n").as_bytes())
-        .await
-        .unwrap();
-    let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply).await.unwrap();
-    let reply: Reply = serde_json::from_str(&reply).unwrap();
+    let request = serde_json::json!({ "path": path, "token": TOKEN });
+    let reply = reply_to(&instances, request).await;
     assert!(matches!(reply, Reply::Url(_)), "{reply:?}");
     assert_eq!(life(), OPENED_CODE_LIFE);
 }
@@ -235,7 +241,7 @@ async fn a_socket_path_too_long_turns_the_handoff_off() {
     let state = Arc::new(common::workspace(dir.path(), &[("a.md", b"")]));
     let state_dir = dir.path().join("a".repeat(100));
     assert_eq!(handoff::listen(&state_dir, state), None);
-    let found = handoff::find(&state_dir, &ws(&dir, "a.md"), false).await;
+    let found = handoff::find(&state_dir, &ws(&dir, "a.md"), TOKEN, false).await;
     assert_eq!(found, None);
 }
 
@@ -254,6 +260,7 @@ async fn the_rights_of_the_folders_above_keep_the_handoff() {
         let above = dir.path().join("above");
         let state_dir = above.join("mdame");
         fs::create_dir_all(&state_dir).unwrap();
+        keep_token(&state_dir);
         chmod(&above, above_mode);
         chmod(&state_dir, state_mode);
         let path = ws(&dir, "a.md");
@@ -337,7 +344,7 @@ async fn only_a_url_on_the_port_of_the_socket_opens() {
     ];
     for (url, opens) in cases {
         answer_once(&socket, url);
-        let found = handoff::find(dir.path(), dir.path(), false).await;
+        let found = handoff::find(dir.path(), dir.path(), TOKEN, false).await;
         assert_eq!(found.as_deref(), opens.then_some(url), "{url}");
     }
 }
@@ -358,4 +365,111 @@ async fn the_folders_of_the_sockets_and_each_socket_are_private() {
     assert_eq!(mode(dir.path()), 0o700);
     assert_eq!(mode(&instances), 0o700);
     assert_eq!(mode(&socket), 0o600);
+}
+
+/// The reply of the mdame of `instances` to the line of `request`.
+async fn reply_to(instances: &Path, request: serde_json::Value) -> Reply {
+    let mut stream = UnixStream::connect(instances.join("4891.sock"))
+        .await
+        .unwrap();
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).await.unwrap();
+    serde_json::from_str(&reply).unwrap()
+}
+
+/// A process of the same user that cannot read the token, such as an agent
+/// in a sandbox that cannot deny a connect to a socket, must get no code:
+/// the code stands for the token.
+#[tokio::test]
+async fn a_request_without_the_token_is_refused() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    for request in [
+        serde_json::json!({ "path": path }),
+        serde_json::json!({ "path": path, "print": true }),
+    ] {
+        let reply = reply_to(&instances, request).await;
+        assert_eq!(reply, Reply::Refused("missing or wrong token".into()));
+    }
+    assert!(state.access.lock().unwrap().open_codes.is_empty());
+}
+
+#[tokio::test]
+async fn a_request_with_a_wrong_token_is_refused() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    let wrong = [
+        "",
+        "secret",
+        "0123456789abcdef0123456789abcdee",
+        &TOKEN[1..],
+    ];
+    for token in wrong {
+        let request = serde_json::json!({ "path": path, "token": token });
+        let reply = reply_to(&instances, request).await;
+        assert_eq!(
+            reply,
+            Reply::Refused("missing or wrong token".into()),
+            "{token}"
+        );
+    }
+    // A path outside the root learns nothing either: the token comes first.
+    let outside = serde_json::json!({ "path": "/", "token": "x" });
+    let reply = reply_to(&instances, outside).await;
+    assert_eq!(reply, Reply::Refused("missing or wrong token".into()));
+    assert!(state.access.lock().unwrap().open_codes.is_empty());
+}
+
+/// The token that a theft put in place of the old one, and not the old one.
+#[tokio::test]
+async fn a_request_with_the_current_token_gets_its_url() {
+    let (dir, state, instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    let request = |token: &str| serde_json::json!({ "path": path, "token": token });
+    let reply = reply_to(&instances, request(TOKEN)).await;
+    let Reply::Url(url) = reply else {
+        panic!("{reply:?}");
+    };
+    assert!(
+        url.starts_with("http://127.0.0.1:4891/view/a.md?c="),
+        "{url}"
+    );
+
+    let new = "fedcba9876543210fedcba9876543210";
+    state.access.lock().unwrap().token = Some(new.into());
+    let reply = reply_to(&instances, request(TOKEN)).await;
+    assert_eq!(reply, Reply::Refused("missing or wrong token".into()));
+    let reply = reply_to(&instances, request(new)).await;
+    assert!(matches!(reply, Reply::Url(_)), "{reply:?}");
+}
+
+/// A command that cannot read the token file asks no mdame: a plain one
+/// starts a new mdame, and `--reuse` fails. A missing file means that no
+/// mdame keeps its token, so none can take the request.
+#[tokio::test]
+async fn the_client_that_cannot_read_the_token_file_does_not_hand_off() {
+    let (dir, state, _instances) = running(&[("a.md", b"")]);
+    let path = ws(&dir, "a.md");
+    let path = path.to_str().unwrap();
+    let command = |line: &[&str]| Args::try_parse_from([&["mdame"], line].concat()).unwrap();
+    let (plain, reuse) = (
+        command(&["--no-open", path]),
+        command(&["--no-open", "--reuse", path]),
+    );
+    let token = dir.path().join("token");
+    let fails = async |expected: &str| {
+        assert_eq!(handoff::hand_off(&plain, dir.path()).await, Ok(false));
+        let error = handoff::hand_off(&reuse, dir.path()).await.unwrap_err();
+        assert!(error.starts_with(expected), "{error}");
+    };
+    // The check of a start refuses a token file that others can read.
+    chmod(&token, 0o644);
+    fails("let this command read the token, then try again: ").await;
+    fs::remove_file(&token).unwrap();
+    fails("start mdame in a folder that holds ").await;
+    assert!(state.access.lock().unwrap().open_codes.is_empty());
 }

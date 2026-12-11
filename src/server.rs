@@ -5,7 +5,7 @@ use crate::history::{self, Revision};
 use crate::keys::Bindings;
 use crate::search;
 use crate::themes;
-use crate::token::{new_token, write_token};
+use crate::token::{new_token, same_secret, write_token};
 use crate::tree;
 use crate::watch::Event;
 use crate::ws;
@@ -297,16 +297,6 @@ fn cookie_has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {
         .flat_map(|value| value.split(';'))
         .filter_map(|cookie| cookie.trim().split_once('='))
         .any(|(key, value)| key == name && same_secret(value, token))
-}
-
-/// Compares in a time that does not depend on where the first difference
-/// is, so that response times do not leak the token byte by byte.
-fn same_secret(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0, |acc, (x, y)| acc | (x ^ y))
-            == 0
 }
 
 /// `--read-only`. After the guard: a request without the token learns

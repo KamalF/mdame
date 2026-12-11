@@ -2,11 +2,12 @@
 //! opens a tab on that mdame instead of a second server.
 //!
 //! Each mdame on loopback listens on a Unix socket in the state folder,
-//! not on its TCP port: a request there would have to carry the token, and
-//! a port that another program holds now would get it. Each side takes the
-//! other only if the kernel says that it runs as the same user: the rights
-//! of a folder on the way may let another account put a socket there, or
-//! connect to one.
+//! not on its TCP port: a request carries the token, and a port that
+//! another program holds now would get it. Each side takes the other only
+//! if the kernel says that it runs as the same user: the rights of a folder
+//! on the way may let another account put a socket there, or connect to
+//! one. The token keeps out a process of this user that cannot read it,
+//! such as an agent in a sandbox that cannot deny a connect to a socket.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -22,10 +23,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
-use crate::app::{self, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
+use crate::app::{self, Access, AppState, Args, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE};
 use crate::config::make_private;
 use crate::error::io_message;
-use crate::token::new_token;
+use crate::token::{new_token, read_token, same_secret, token_path};
 use crate::workspace::{fd_path, in_git_or_mdame};
 
 /// The longest request line, newline included. A canonical path takes 4 KiB
@@ -43,10 +44,13 @@ const SOCKET_PATH_ROOM: usize = if cfg!(target_os = "macos") { 104 } else { 108 
 struct Request {
     path: String,
     /// Whether the command prints the URL rather than open a browser on it:
-    /// a person may open a printed URL minutes later. A command of an older
-    /// build sends none, and opens the URL.
+    /// a person may open a printed URL minutes later. A request with none
+    /// opens the URL.
     #[serde(default)]
     print: bool,
+    /// The token of the state folder: a request without it gets no code.
+    #[serde(default)]
+    token: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -68,7 +72,8 @@ pub fn may_hand_off(args: &Args) -> bool {
 
 /// Opens the path of `args` in a running mdame that serves it, if the
 /// command may hand off. `Ok(true)` if one did. With `--reuse`, no mdame
-/// that serves it is an error.
+/// that serves it is an error, and so is a token file that the command
+/// cannot read: no mdame takes a request without the token.
 pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
     if !may_hand_off(args) {
         return Ok(false);
@@ -78,7 +83,28 @@ pub async fn hand_off(args: &Args, state_dir: &Path) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
     let print = args.no_open || !app::can_show_browser();
-    if let Some(url) = find(state_dir, &path, print).await {
+    let file = token_path(state_dir);
+    let url = match read_token(&file) {
+        Ok(token) => find(state_dir, &path, &token, print).await,
+        // Each mdame that keeps its token has this file, and a mdame with a
+        // token of one run refuses each request: none can take this one.
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            tracing::debug!("no handoff: {}: {}", file.display(), io_message(&error));
+            None
+        }
+        Err(error) => {
+            let reason = format!("{}: {}", file.display(), io_message(&error));
+            if args.reuse {
+                return Err(format!(
+                    "let this command read the token, then try again: {reason}"
+                ));
+            }
+            // The start that comes next warns about the same file.
+            tracing::debug!("no handoff: {reason}");
+            return Ok(false);
+        }
+    };
+    if let Some(url) = url {
         show(&url, &path, print, args.no_open);
         return Ok(true);
     }
@@ -119,15 +145,16 @@ fn origin(url: &str) -> &str {
 }
 
 /// Asks each running mdame for a URL that opens `path`: the first that
-/// serves it answers. `print` says that the command prints the URL.
-pub async fn find(state_dir: &Path, path: &Path, print: bool) -> Option<String> {
+/// serves it answers. `token` is the token of the state folder, which each
+/// mdame checks. `print` says that the command prints the URL.
+pub async fn find(state_dir: &Path, path: &Path, token: &str, print: bool) -> Option<String> {
     let Some(path) = path.to_str() else {
         tracing::debug!("no handoff: the path is not UTF-8");
         return None;
     };
     for (port, socket) in sockets(&state_dir.join(INSTANCES)) {
         let shown = socket.display();
-        match ask(&socket, path, print).await {
+        match ask(&socket, path, token, print).await {
             Ok(Reply::Url(url)) if is_url_of(port, &url) => return Some(url),
             Ok(Reply::Url(url)) => tracing::debug!("{shown}: not a URL of that mdame: {url}"),
             Ok(Reply::Refused(reason)) => tracing::debug!("{shown}: {reason}"),
@@ -188,8 +215,9 @@ fn fits(socket: &Path) -> bool {
 }
 
 /// Sends one request to the mdame of `socket`. A process of another user
-/// there gets nothing, and its answer is never read.
-pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
+/// there gets nothing, neither the path nor the token, and its answer is
+/// never read.
+pub async fn ask(socket: &Path, path: &str, token: &str, print: bool) -> io::Result<Reply> {
     timeout(CLIENT_WAIT, async {
         let mut stream = UnixStream::connect(socket).await?;
         same_user(our_uid(), peer_uid(&stream), overflow_uid())
@@ -197,6 +225,7 @@ pub async fn ask(socket: &Path, path: &str, print: bool) -> io::Result<Reply> {
         let request = Request {
             path: path.into(),
             print,
+            token: token.into(),
         };
         stream.write_all(&json_line(&request)).await?;
         let line = read_line(&mut stream).await?;
@@ -374,18 +403,23 @@ async fn read_line(read: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
 }
 
 async fn reply(app: Arc<AppState>, line: &[u8]) -> Reply {
-    let request: Request = match serde_json::from_slice(line) {
+    let Request { path, print, token } = match serde_json::from_slice(line) {
         Ok(request) => request,
         Err(error) => return Reply::Refused(format!("not a request: {error}")),
     };
-    let life = if request.print {
+    let lock = || app.access.lock().unwrap_or_else(PoisonError::into_inner);
+    // Before the path: a request without the token learns nothing, not
+    // even which paths this mdame serves.
+    if !is_token(&lock(), &token) {
+        return wrong_token();
+    }
+    let life = if print {
         PRINTED_CODE_LIFE
     } else {
         OPENED_CODE_LIFE
     };
     let served = app.clone();
-    let resolved =
-        tokio::task::spawn_blocking(move || resolve(&served.workspace.dir, &request.path)).await;
+    let resolved = tokio::task::spawn_blocking(move || resolve(&served.workspace.dir, &path)).await;
     let (page, shown) = match resolved {
         Ok(Ok(resolved)) => resolved,
         Ok(Err(reason)) => return Reply::Refused(reason),
@@ -395,7 +429,11 @@ async fn reply(app: Arc<AppState>, line: &[u8]) -> Reply {
         return Reply::Refused("the OS gave no random bytes".into());
     };
     {
-        let mut access = app.access.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut access = lock();
+        // A theft may have replaced the token while the path resolved.
+        if !is_token(&access, &token) {
+            return wrong_token();
+        }
         // An unused code past its life lets nothing in. Without this, each
         // handoff would add a code for good.
         let codes = &mut access.open_codes;
@@ -404,6 +442,21 @@ async fn reply(app: Arc<AppState>, line: &[u8]) -> Reply {
     }
     tracing::info!("opened {shown} for another mdame command");
     Reply::Url(app::code_url(app.addr, &page, &code))
+}
+
+/// Whether `token` is the token of `access`, compared as the guard of the
+/// HTTP requests does. A `None` token turns the check off, as there.
+fn is_token(access: &Access, token: &str) -> bool {
+    access
+        .token
+        .as_deref()
+        .is_none_or(|current| same_secret(token, current))
+}
+
+/// Names no secret, as the 403 of the HTTP requests.
+fn wrong_token() -> Reply {
+    tracing::debug!("handoff: refused: missing or wrong token");
+    Reply::Refused("missing or wrong token".into())
 }
 
 /// The page that shows the path that a client asked for, and the name of

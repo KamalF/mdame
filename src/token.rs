@@ -29,7 +29,7 @@ const TOKEN: &str = "token";
 /// and get the token, as it could in 0.2.3. A token file that such an
 /// account puts there is its own: `token_of` refuses it.
 pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> {
-    let path = state_dir.join(TOKEN);
+    let path = token_path(state_dir);
     let failed = |error: io::Error| format!("{}: {}", path.display(), io_message(&error));
     match read_token(&path) {
         Ok(token) => return Ok((token, path)),
@@ -49,9 +49,14 @@ pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> 
     Ok((token, path))
 }
 
+/// The path of the token file in the state folder `state_dir`.
+pub(crate) fn token_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(TOKEN)
+}
+
 /// The token of the file at `path`, opened once: a check by path, then a
 /// read by path, could each find another file.
-fn read_token(path: &Path) -> io::Result<String> {
+pub(crate) fn read_token(path: &Path) -> io::Result<String> {
     let file = OpenOptions::new()
         .read(true)
         // A FIFO would block the open until a writer comes.
@@ -137,6 +142,16 @@ pub(crate) fn new_token() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)?;
     Ok(hex(&bytes))
+}
+
+/// Compares in a time that does not depend on where the first difference
+/// is, so that response times do not leak the token byte by byte.
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0, |acc, (x, y)| acc | (x ^ y))
+            == 0
 }
 
 #[cfg(test)]

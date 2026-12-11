@@ -101,11 +101,11 @@ it too. If your agent runs in a sandbox, deny it reads of
 and of your browser's profile, whose cookies hold it too. Also give it a PID
 namespace of its own: the URL that mdame opens is on the command line of your
 browser for a moment, with a code that stands for the token. The state folder
-also holds the sockets that `--reuse` uses, and a socket gives a code too: if
-your sandbox controls Unix sockets apart from files, deny the agent those
-sockets as well. An agent in such a sandbox cannot use `--reuse`. Only you may
-write in the folders that lead to the state folder, such as `~/.local`: an
-account that can write in one can get the token, as for OpenSSH keys.
+also holds the sockets that `--reuse` uses, and a socket gives a code only to
+a command that sends the token: an agent in such a sandbox cannot use
+`--reuse`. Only you may write in the folders that lead to the state folder,
+such as `~/.local`: an account that can write in one can get the token, as for
+OpenSSH keys.
 
 ## Usage
 
@@ -122,7 +122,9 @@ mdame, then exits: no second server starts. A mdame serves its folder and each
 file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
 `-H` or `--read-only`, mdame always starts a new server. A command hands off
 only to a mdame of the same user, and a mdame answers only the commands of
-that user: the system tells each one who runs the other.
+that user: the system tells each one who runs the other. The command must
+also send the token: if it cannot read it, it starts a new mdame, and with
+`--reuse` it fails.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

@@ -29,6 +29,8 @@
 - When a bad ignore file at or above the folder empties the tree, the page
   names that file and says why.
 - `mdame --help` names the default port and address.
+- When mdame restarts on the folder of a tab with another version, with or
+  without `--read-only`, or with other keys, the tab reloads.
 
 ### Fixed
 

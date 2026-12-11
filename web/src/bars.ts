@@ -1,4 +1,5 @@
 import { blockOf, marks, type Block, type Mark, type MarkKind } from "./changes.ts";
+import { isShown } from "./shown.ts";
 
 /** The elements that a bar can mark. comrak also gives a `data-sourcepos`
  * to inline elements and to table cells, which no bar marks. */
@@ -94,7 +95,7 @@ function place(article: HTMLElement) {
   const rects = drawn.map(({ target }) =>
     // A block in a closed `<details>` may keep a box, laid out as if the
     // block were open.
-    target.checkVisibility() ? target.getBoundingClientRect() : null,
+    isShown(target) ? target.getBoundingClientRect() : null,
   );
   // From the block at the top of the article: a row of a table that
   // scrolls moves with the scroll, and its table does not.

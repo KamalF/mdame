@@ -1,5 +1,6 @@
 import { blocksOf } from "./bars.ts";
 import { blockAt } from "./search.ts";
+import { isShown } from "./shown.ts";
 
 /** The element of the block to show for source line `line` in `article`,
  * if the article has blocks: other types have none. */
@@ -37,7 +38,7 @@ export function viewTopLine(pane: HTMLElement): number | undefined {
   const view = pane.getBoundingClientRect();
   const box = (index: number) => {
     const element = elements[index];
-    return element.checkVisibility() ? element.getBoundingClientRect() : undefined;
+    return isShown(element) ? element.getBoundingClientRect() : undefined;
   };
   // 1 px up: a block scrolled to the top may start a fraction of a pixel
   // above the edge.
@@ -56,6 +57,6 @@ export function showLine(pane: HTMLElement, line: number) {
   let element: Element | null | undefined = blockFor(pane.querySelector(":scope > article"), line);
   // The content of a closed <details> keeps a box, laid out as if the
   // block were open, far below what shows: the <details> stands for it.
-  while (element && element !== pane && !element.checkVisibility()) element = element.parentElement;
+  while (element && element !== pane && !isShown(element)) element = element.parentElement;
   if (element) pane.scrollTop += element.getBoundingClientRect().top - pane.getBoundingClientRect().top;
 }

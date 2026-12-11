@@ -96,16 +96,19 @@ the agent's command. To tell Claude Code, add a line such as this one to your
 
 Each request to mdame needs a token, so that other programs on your machine
 cannot change your files through it. An agent that can read the token can use
-it too. If your agent runs in a sandbox, deny it reads of
+it too. If your agent runs in a sandbox, deny it reads and writes of
 `~/.local/state/mdame/` (or `$XDG_STATE_HOME/mdame/`), which holds the token,
-and of your browser's profile, whose cookies hold it too. Also give it a PID
-namespace of its own: the URL that mdame opens is on the command line of your
-browser for a moment, with a code that stands for the token. The state folder
-also holds the sockets that `--reuse` uses, and a socket gives a code only to
-a command that sends the token: an agent in such a sandbox cannot use
-`--reuse`. Only you may write in the folders that lead to the state folder,
-such as `~/.local`: an account that can write in one can get the token, as for
-OpenSSH keys.
+and writes of the folders that lead to it, such as `~/.local`. An agent that
+can write there can get the token: a socket of its own in the state folder gets
+it from your next `mdame PATH`, and a token file of its own becomes the token
+at the next start. Also deny it reads of your browser's profile, whose cookies
+hold the token too, and give it a PID namespace of its own: the URL that mdame
+opens is on the command line of your browser for a moment, with a code that
+stands for the token. The sockets that `--reuse` uses are in the state folder,
+and a socket gives a code only to a command that sends the token: an agent in
+such a sandbox cannot use `--reuse`. Only you may write in the folders that
+lead to the state folder: another account that can write in one can get the
+token, as for OpenSSH keys.
 
 ## Usage
 

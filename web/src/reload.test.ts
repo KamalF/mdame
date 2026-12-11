@@ -39,6 +39,15 @@ test("--read-only, given or dropped, needs a reload", () => {
   expect(reloadReason({ ...shown, read_only: true }, shown)).toBe("mdame now runs with other options");
 });
 
+test("another version needs a reload", () => {
+  expect(reloadReason(shown, { ...shown, version: "0.3.1" })).toBe("mdame now runs another version");
+});
+
+test("a mdame older than 0.3.0, which sends no keys, needs a reload", () => {
+  const { read_only: _, keys: __, ...older } = { ...shown, version: "0.2.3" };
+  expect(reloadReason(shown, older as State)).toBe("mdame now runs another version");
+});
+
 test("other keys need a reload", () => {
   const cases: Partial<Bindings>[] = [{ edit: ["i"] }, { revisions: ["h"] }, { revisions: ["r", "h"] }];
   for (const changed of cases) {

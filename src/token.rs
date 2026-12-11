@@ -98,9 +98,13 @@ fn token_of(file: File) -> io::Result<String> {
     let refused = |kind, advice, why| Err(refusal(kind, advice, why));
     let metadata = file.metadata()?;
     if !metadata.is_file() {
+        // Claude Code's sandbox on Linux puts `/dev/null` in place of a
+        // token file that it denies: a deletion of the real file would lock
+        // every browser out.
         return refused(
             ErrorKind::InvalidData,
-            "delete it, then start mdame again",
+            "if a sandbox did not put it in place of the token file, delete it, \
+             then start mdame again",
             "it is not a file",
         );
     }
@@ -274,7 +278,9 @@ mod tests {
         assert!(made.unwrap().success());
         chmod(&path, 0o600);
         let error = kept_token(dir.path()).unwrap_err();
-        assert!(error.ends_with(": it is not a file"), "{error}");
+        let advice = "if a sandbox did not put it in place of the token file, \
+                      delete it, then start mdame again: it is not a file";
+        assert!(error.ends_with(&format!(": {advice}")), "{error}");
     }
 
     /// The handoff names why a check refused the file, without what to do

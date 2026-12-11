@@ -1,4 +1,5 @@
-//! `--read-only`: the routes that write answer 403 and change nothing.
+//! `--read-only`: the routes that write, and the preview of the editor,
+//! answer 403 and change nothing.
 
 mod common;
 
@@ -75,19 +76,41 @@ async fn each_route_that_writes_refuses_and_writes_nothing() {
     }
 }
 
+/// A read-only page loads no editor, so it never asks for a preview. The
+/// route renders text that the client sends, and a crafted text keeps a
+/// core busy for hours.
+#[tokio::test]
+async fn the_preview_of_the_editor_is_refused() {
+    let dir = common::tempdir();
+    let preview = json!({ "path": "a.md", "content": "# B\n" }).to_string();
+    let response = send_body(
+        read_only(dir.path()),
+        Method::POST,
+        "/api/render",
+        &[HOST, JSON],
+        &preview,
+    )
+    .await;
+    let (status, error) = status_and_json(response).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        error["error"]["message"],
+        "mdame is read-only: restart it without --read-only to change files"
+    );
+}
+
 #[tokio::test]
 async fn the_routes_that_read_still_answer() {
     let dir = common::tempdir();
-    let preview = json!({ "path": "a.md", "content": "# B\n" }).to_string();
     let cases = [
-        (Method::GET, "/api/file?path=a.md", ""),
-        (Method::GET, "/api/source?path=a.md", ""),
-        (Method::GET, "/api/history?path=a.md", ""),
-        (Method::GET, "/raw/a.md", ""),
-        (Method::POST, "/api/render", preview.as_str()),
+        "/api/file?path=a.md",
+        "/api/source?path=a.md",
+        "/api/history?path=a.md",
+        "/raw/a.md",
     ];
-    for (method, uri, body) in cases {
-        let response = send_body(read_only(dir.path()), method, uri, &[HOST, JSON], body).await;
+    for uri in cases {
+        let response = send_body(read_only(dir.path()), Method::GET, uri, &[HOST], "").await;
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
     }
 }

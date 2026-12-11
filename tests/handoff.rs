@@ -191,8 +191,9 @@ async fn the_client_skips_a_stale_socket_and_removes_nothing() {
     assert!(file.exists());
 }
 
-/// The bind of the TCP port proves that no other mdame holds that port: a
-/// socket of that port is stale, and the new mdame replaces it.
+/// The bind of the TCP port proves that no other mdame holds that port on
+/// its address: a socket of that port is stale, and the new mdame replaces
+/// it.
 #[tokio::test]
 async fn a_mdame_replaces_the_stale_socket_of_its_port() {
     let dir = common::tempdir();

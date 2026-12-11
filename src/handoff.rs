@@ -243,8 +243,10 @@ fn bind(state_dir: &Path, port: u16) -> Result<Option<(UnixListener, PathBuf)>, 
     if !fits(&socket) {
         return Ok(None);
     }
-    // The bind of the TCP port proves that no other mdame holds that port:
-    // a socket of the same name is stale. Another file makes the bind fail.
+    // The bind of the TCP port proves that no other mdame holds that port
+    // on this address, so a socket of the same name is stale. A mdame on
+    // the same port of the other loopback address loses its socket here:
+    // a known limit. Another file makes the bind fail.
     if fs::symlink_metadata(&socket).is_ok_and(|metadata| metadata.file_type().is_socket())
         && let Err(error) = fs::remove_file(&socket)
         && error.kind() != ErrorKind::NotFound

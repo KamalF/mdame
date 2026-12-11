@@ -62,6 +62,11 @@
 - Only you may write in the folders that lead to the state folder, such as
   `~/.local`: an account that can write in one can get the token. This was
   already so in 0.2.3.
+- If your agent runs in a sandbox, deny it writes of the state folder and of
+  the folders that lead to it, as well as reads of the state folder. An agent
+  that can write there can get the token: a socket of its own gets it from
+  your next `mdame PATH`, and a token file of its own becomes the token at the
+  next start, as in 0.2.3.
 
 ## 0.2.3 - 2026-11-19
 

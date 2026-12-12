@@ -1,0 +1,1 @@
+import{et,Do,Xo,Bo,tl}from"./main-49pjbv6x.js";import"./main-k5h60e7x.js";import"./main-pc9aqx5h.js";import"./main-tc527v0b.js";export{tl as javascript,et as javascriptLanguage,Xo as jsxLanguage,Bo as tsxLanguage,Do as typescriptLanguage};

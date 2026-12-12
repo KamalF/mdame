@@ -110,7 +110,8 @@ pub struct AppState {
     pub themes_dir: PathBuf,
     pub events: broadcast::Sender<Event>,
     /// `--read-only`: the routes that write, and the preview and the
-    /// revisions of the editor, answer 403.
+    /// revisions of the editor, answer 403. The source answers 413 over
+    /// 1 MB.
     pub read_only: bool,
 }
 

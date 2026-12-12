@@ -56,9 +56,15 @@
   large files and reads them slowly no longer makes mdame hold each file in
   memory. A raw file over 64 MB now opens too.
 - A client that asks for many trees or searches and leaves before the answers
-  no longer delays the view of a file: each request waits for its turn with
-  no thread, and a request that its client left never walks the folder.
-  15,000 such searches in 2 s delayed the next view by 108 s.
+  no longer delays the view of a file or the tree, and no longer makes mdame
+  keep its connections open. The walks of the folder run one at a time, up to
+  16 requests wait for their turn, with no thread, and each waits 10 s at
+  most. A request past either limit gets 503, the tree keeps what it shows,
+  and the search says to try again. A request whose client left never walks
+  the folder, if mdame sees that the client left; otherwise it waits 10 s at
+  most. 15,000 searches in 2 s delayed the next view by 108 s, and 14,000
+  that announced a body that they did not send kept 14,000 connections open
+  and delayed the next tree by 150 s.
 - A client of the live updates can no longer make mdame hold a large message
   that it sends, or the answers to its pings that it does not read. The page
   sends no message, so a message over 4 KiB closes the connection.

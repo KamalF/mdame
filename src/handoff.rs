@@ -502,8 +502,10 @@ async fn reply(app: Arc<AppState>, line: &[u8]) -> Reply {
         if !is_token(&access, &token) {
             return wrong_token();
         }
-        // An unused code past its life lets nothing in. Without this, each
-        // handoff would add a code for good.
+        // An unused code past its life lets nothing in, so it goes. A used
+        // code stays until a second use, which finds a theft: each handoff
+        // whose URL a browser opens still adds a code for the life of the
+        // process.
         let codes = &mut access.open_codes;
         codes.retain(|code| code.used || code.is_live());
         codes.push(OpenCode::new(code.clone(), life));

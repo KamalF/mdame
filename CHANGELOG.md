@@ -53,6 +53,10 @@
 - mdame sends a raw file in chunks as it reads it, so a client that asks for
   large files and reads them slowly no longer makes mdame hold each file in
   memory. A raw file over 64 MB now opens too.
+- A client that asks for many trees or searches and leaves before the answers
+  no longer delays the view of a file: each request waits for its turn with
+  no thread, and a request that its client left never walks the folder.
+  15,000 such searches in 2 s delayed the next view by 108 s.
 - A client of the live updates can no longer make mdame hold a large message
   that it sends, or the answers to its pings that it does not read. The page
   sends no message, so a message over 4 KiB closes the connection.

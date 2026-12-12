@@ -114,8 +114,8 @@ export function etagOf(response: Response): string {
   return response.headers.get("ETag")!;
 }
 
-/** Whether the file behind `url` exists: a file too large or unreadable
- * to serve still does. */
+/** Whether the file behind `url` exists: a file that mdame may not read
+ * still does. */
 export async function exists(url: string): Promise<boolean> {
   return request(url, { method: "HEAD" }).then(
     (response) => response.status !== 404,

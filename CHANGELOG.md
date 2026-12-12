@@ -53,6 +53,9 @@
 - mdame sends a raw file in chunks as it reads it, so a client that asks for
   large files and reads them slowly no longer makes mdame hold each file in
   memory. A raw file over 64 MB now opens too.
+- A client of the live updates can no longer make mdame hold a large message
+  that it sends, or the answers to its pings that it does not read. The page
+  sends no message, so a message over 4 KiB closes the connection.
 - A FIFO put in place of a file after mdame checked it no longer blocks the
   view, a save, the search or the revisions: mdame refuses it at once.
 - On Linux, live updates no longer follow a link that replaced a folder: a

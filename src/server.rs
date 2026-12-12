@@ -300,17 +300,22 @@ fn cookie_has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {
         .any(|(key, value)| key == name && same_secret(value, token))
 }
 
+/// The reads that only the revisions panel of the editor sends. The view
+/// sends `GET /api/source` too, to find where its file moved.
+const EDITOR_READS: [&str; 2] = ["/api/history", "/api/history/view"];
+
 /// `--read-only` refuses each request that a read-only page never sends:
-/// the writes, and the preview of the editor, which renders text that the
-/// client sends and so can keep a core busy for hours. After the guard: a
-/// request without the token learns nothing.
+/// the writes, the preview of the editor, which renders text that the
+/// client sends and so can keep a core busy for hours, and the revisions of
+/// the editor, whose text of up to 8 MB an answer holds whole. After the
+/// guard: a request without the token learns nothing.
 async fn refuse_edits(
     State(app): State<Arc<AppState>>,
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let reads = req.method() == Method::GET || req.method() == Method::HEAD;
-    if app.read_only && !reads {
+    if app.read_only && (!reads || EDITOR_READS.contains(&req.uri().path())) {
         return Err(ApiError::Forbidden(
             "mdame is read-only: restart it without --read-only to change files",
         ));

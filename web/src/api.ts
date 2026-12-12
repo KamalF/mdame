@@ -6,7 +6,8 @@ export interface State {
   workspace: Workspace;
   /** The built-ins, then the user themes. */
   themes: string[];
-  /** `--read-only`: the routes that write answer 403. */
+  /** `--read-only`: the routes that write, and the preview and the
+   * revisions of the editor, answer 403. */
   read_only: boolean;
   /** The keys of each action of the page. */
   keys: Bindings;

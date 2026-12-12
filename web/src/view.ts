@@ -84,6 +84,12 @@ export function rawUrl(path: string): string {
   return "/raw/" + encodePath(path);
 }
 
+/** Copy content reads the whole file into the tab, through `/raw`, which
+ * has no size limit: a file too large to show is too large to copy. */
+export function copiesContent(file: FileView): boolean {
+  return file.family !== "image" && !file.too_large;
+}
+
 /** The server points links to `/raw/`, as images; links open in the app. */
 export function viewHref(href: string): string {
   return "/view/" + href.slice("/raw/".length);

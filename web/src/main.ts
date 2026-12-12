@@ -128,7 +128,7 @@ function showFileStatus(path: string, file: view.FileView) {
       iconButton("Revisions", "recent", () => startEditing(path, true), hint("Revisions", "revisions")),
     );
   }
-  if (file.family !== "image") {
+  if (view.copiesContent(file)) {
     const content = async () => {
       const response = await request(view.rawUrl(path));
       if (!response.ok) throw errorFrom(response.status, null);

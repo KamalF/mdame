@@ -4,13 +4,16 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use mdame::app::AppState;
 use mdame::serve::{LIMITS, Limits};
 use mdame::watch::Event;
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::frame::Frame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -27,6 +30,24 @@ async fn served_with(state: AppState, limits: Limits) -> (Arc<AppState>, String)
 
 async fn connect(url: &str) -> Client {
     tokio_tungstenite::connect_async(url).await.unwrap().0
+}
+
+/// Whether the server closes the socket within 2 s.
+async fn closes(client: &mut Client) -> bool {
+    match timeout(Duration::from_secs(2), client.next()).await {
+        Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => true,
+        Ok(Some(Ok(_))) | Err(_) => false,
+    }
+}
+
+/// Whether the server drops its last socket within 2 s.
+async fn drops_its_sockets(state: &AppState) -> bool {
+    let dropped = async {
+        while state.events.receiver_count() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(2), dropped).await.is_ok()
 }
 
 async fn next_text(client: &mut Client) -> String {
@@ -71,12 +92,65 @@ async fn a_new_token_closes_the_sockets_of_the_old_one() {
 
     state.access.lock().unwrap().token = Some("new".to_string());
     state.events.send(Event::Resync).unwrap();
-    let message = timeout(Duration::from_secs(2), client.next()).await;
-    let closed = match message.expect("an answer within 2 s") {
-        None | Some(Err(_)) | Some(Ok(Message::Close(_))) => true,
-        Some(Ok(_)) => false,
+    assert!(closes(&mut client).await);
+}
+
+/// The page sends no message: a client must not make mdame hold one. A
+/// frame over the limit closes the socket at its header, before mdame
+/// reads its payload.
+#[tokio::test]
+async fn a_large_frame_closes_the_socket() {
+    let (_state, url) = served(common::local()).await;
+    let mut client = connect(&url).await;
+
+    // A final binary frame, masked, whose payload of 1 MB never comes.
+    let mut header = vec![0x82, 0x80 | 127];
+    header.extend_from_slice(&(1u64 << 20).to_be_bytes());
+    header.extend_from_slice(&[0; 4]);
+    client.get_mut().write_all(&header).await.unwrap();
+    assert!(closes(&mut client).await);
+}
+
+/// Small frames of one message that never ends: mdame would collect them
+/// up to the limit of a message.
+#[tokio::test]
+async fn a_large_message_in_small_frames_closes_the_socket() {
+    let (_state, url) = served(common::local()).await;
+    let mut client = connect(&url).await;
+
+    let part = |opcode| Frame::message(vec![0; 1024], OpCode::Data(opcode), false);
+    let _ = client.send(Message::Frame(part(Data::Binary))).await;
+    for _ in 0..63 {
+        // The server may close the socket before the last frames.
+        let _ = client.send(Message::Frame(part(Data::Continue))).await;
+    }
+    assert!(closes(&mut client).await);
+}
+
+/// A client that sends pings and reads none of the pongs must not make
+/// mdame hold them: once they fill the write buffer, an event that does not
+/// fit closes the socket, before the write limit of 30 s.
+#[tokio::test]
+async fn pongs_that_the_client_does_not_read_are_not_held() {
+    let (state, url) = served(common::local()).await;
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(1).unwrap();
+    let stream = socket.connect(state.addr).await.unwrap();
+    let (mut client, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
+
+    // 20 MB: more than the socket buffers of both sides, which Linux can
+    // grow to a few MB.
+    let ping = Message::Ping(vec![0; 125].into());
+    for _ in 0..160_000 {
+        client.feed(ping.clone()).await.unwrap();
+    }
+    client.flush().await.unwrap();
+    let changed = Event::Changed {
+        path: "a".repeat(1000),
     };
-    assert!(closed);
+    state.events.send(changed).unwrap();
+    assert!(drops_its_sockets(&state).await);
+    drop(client);
 }
 
 /// A tab keeps its socket open, idle, for as long as it shows the page.
@@ -177,11 +251,5 @@ async fn closed_tab_unsubscribes() {
     assert_eq!(state.events.receiver_count(), 1);
 
     drop(client);
-    timeout(Duration::from_secs(2), async {
-        while state.events.receiver_count() > 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the receiver is dropped");
+    assert!(drops_its_sockets(&state).await);
 }

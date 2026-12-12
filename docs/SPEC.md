@@ -363,7 +363,7 @@ Errors share one shape, `{"error":{"code":"not_found","message":"…"}}`, with s
 
 ### WebSocket
 
-Server to client only, JSON with a `type` field. The upgrade request passes the guard like any other: browsers always send `Origin` on a WebSocket handshake, so another site cannot connect. The server subscribes before the upgrade completes, and reads the socket only to notice a closed tab.
+Server to client only, JSON with a `type` field. The upgrade request passes the guard like any other: browsers always send `Origin` on a WebSocket handshake, so another site cannot connect. The server subscribes before the upgrade completes, and reads the socket only to notice a closed tab. The page sends no message, only the control frames of the protocol, of 125 bytes at most. So a frame or a message over 4 KiB closes the socket (`MESSAGE_LIMIT` in `ws.rs`): axum's limits of 16 MB for a frame and 64 MB for a message let a client make mdame hold what it sent, and 5 sockets of 56 MB each held 330 MB for as long as they stayed open. A frame over the limit closes the socket at its header, before mdame reads its payload. mdame answers each ping with a pong, as the protocol requires, and the pongs that the client does not read wait in the write buffer of the socket, up to 256 KiB (`WRITE_BUFFER_LIMIT`). Over that, mdame keeps only the last pong, and an event that does not fit closes the socket, or else the write limit closes it after 30 s (see Security). Without the limit, 4 sockets that sent pings for 10 s and read nothing held 3.8 GB.
 
 | Event | Fields | Browser reaction |
 | --- | --- | --- |

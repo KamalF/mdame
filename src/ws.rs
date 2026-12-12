@@ -10,6 +10,17 @@ use crate::app::AppState;
 use crate::server::Checked;
 use crate::watch::Event;
 
+/// The page sends no message, only control frames of 125 bytes at most:
+/// a larger message closes the socket, so that a client cannot make mdame
+/// hold the 64 MB that axum allows.
+const MESSAGE_LIMIT: usize = 4 * 1024;
+
+/// The write buffer of 128 KiB, and one event. A client that sends pings
+/// and reads none of the pongs would otherwise make mdame hold them all.
+/// Over the limit, tungstenite keeps only the last pong, and an event that
+/// does not fit closes the socket.
+const WRITE_BUFFER_LIMIT: usize = 256 * 1024;
+
 /// Subscribes before the upgrade, so that no event is lost while the
 /// connection opens.
 pub async fn handler(
@@ -18,7 +29,11 @@ pub async fn handler(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let events = app.events.subscribe();
-    upgrade.on_upgrade(move |socket| forward(socket, events, app, token))
+    upgrade
+        .max_message_size(MESSAGE_LIMIT)
+        .max_frame_size(MESSAGE_LIMIT)
+        .max_write_buffer_size(WRITE_BUFFER_LIMIT)
+        .on_upgrade(move |socket| forward(socket, events, app, token))
 }
 
 /// `token` is the one that the guard checked: after a theft replaced it,

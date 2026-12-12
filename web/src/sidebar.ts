@@ -1,5 +1,5 @@
 import uFuzzy from "@leeoniya/ufuzzy";
-import { send } from "./api.ts";
+import { send, whileBusy } from "./api.ts";
 import { copyButton } from "./copy.ts";
 import { fileIcon, icon, iconButton } from "./icons.ts";
 import { firstKey, hint, isPlainClick, shouldHandle } from "./keys.ts";
@@ -313,7 +313,8 @@ export async function mount(
   list.className = "mdame-tree";
   el.replaceChildren(header, list);
 
-  let fetchedText = await treeText();
+  // Until this tree comes, no event asks for one.
+  let fetchedText = await whileBusy(treeText);
   let fetched: TreeNode = JSON.parse(fetchedText);
   refused = fetched.refused;
   // The page can show another file while the tree loads.

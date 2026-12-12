@@ -2,7 +2,7 @@ import "../styles/fonts.css";
 import "../styles/base.css";
 import "../styles/layout.css";
 import "../styles/components.css";
-import { api, errorFrom, exists, isHeld, request, setHold, type State } from "./api.ts";
+import { api, errorFrom, exists, isBusy, isHeld, request, setHold, type State } from "./api.ts";
 import { ChangeList, changesItem } from "./changelist.ts";
 import { copyButton, copyFailure, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
@@ -381,12 +381,18 @@ let treeTimer: ReturnType<typeof setTimeout> | undefined;
 function refreshTree() {
   clearTimeout(treeTimer);
   treeTimer = setTimeout(() => {
-    sidebar.refreshTree().then((count) => {
-      if (count === null) return;
-      fileCount = count;
-      // The empty-workspace page and "Choose a file" depend on the count.
-      if (!route().path) showContent(null);
-    });
+    sidebar.refreshTree().then(
+      (count) => {
+        if (count === null) return;
+        fileCount = count;
+        // The empty-workspace page and "Choose a file" depend on the count.
+        if (!route().path) showContent(null);
+      },
+      (error) => {
+        // The tree keeps what it shows, and the next event asks again.
+        if (!isBusy(error)) throw error;
+      },
+    );
   }, 50);
 }
 

@@ -28,6 +28,10 @@ pub enum ApiError {
     PreconditionRequired(String),
     #[error("{0}")]
     TooLarge(String),
+    /// Too many requests wait to walk the workspace, or this one waited too
+    /// long.
+    #[error("{0}")]
+    Busy(&'static str),
     #[error("{0}")]
     Internal(String),
 }
@@ -82,6 +86,7 @@ impl IntoResponse for ApiError {
                 (StatusCode::PRECONDITION_REQUIRED, "precondition_required")
             }
             ApiError::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            ApiError::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         let body = json!({ "error": { "code": code, "message": self.to_string() } });

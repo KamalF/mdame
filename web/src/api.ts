@@ -1,4 +1,5 @@
 import type { Bindings } from "./keys.ts";
+import { retryDelay } from "./live.ts";
 
 /** What `/api/state` answers. */
 export interface State {
@@ -39,6 +40,28 @@ export function errorFrom(status: number, body: ErrorBody | null): ApiError {
     return new ApiError(error.code, error.message);
   }
   return new ApiError("http_" + status, `the server answered ${status}`);
+}
+
+/** Whether mdame answered 503: too many requests wait to walk the folder,
+ * so the same request may pass a moment later. */
+export function isBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "busy";
+}
+
+/** What `ask` gives. While mdame is busy, asks again after a pause that
+ * grows. */
+export async function whileBusy<T>(
+  ask: () => Promise<T>,
+  pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+): Promise<T> {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      await pause(retryDelay(failures));
+    }
+  }
 }
 
 /** Why the page sends no request but the state's, or null when it may.

@@ -38,8 +38,12 @@ pub static RENDERS: Queue = Queue::new(
     "try again in a moment: mdame is busy rendering files for other requests",
 );
 
-/// In each queue. A tab asks for one tree and one search at a time, and
-/// for one view and one preview, and a few tabs share a mdame.
+/// In each queue. A tab has at most one tree and one search that wait for
+/// a walk, and one view and one preview that wait for a render: a newer
+/// tree, search or view aborts the request of the one before, and a tab
+/// runs one preview at a time. A browser sends at most 6 requests at a
+/// time to one host, shared by its tabs: 16 places hold the requests of
+/// two browsers.
 const PLACES: usize = 16;
 
 /// Work that never ends, such as a walk blocked by a FIFO that the walker

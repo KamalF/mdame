@@ -114,3 +114,27 @@ test("another error of the newest request goes to the caller", async () => {
   });
   await expect(failed).rejects.toThrow("no such file");
 });
+
+test("under steady events, one tree request stays open, and the newest gives the tree", async () => {
+  const latest = new Latest();
+  const open = new Set<AbortSignal>();
+  let most = 0;
+  const answers: Promise<string | null>[] = [];
+  let answer = (_: string) => {};
+  for (let event = 1; event <= 10; event++) {
+    const ask = (signal: AbortSignal) =>
+      new Promise<string>((resolve, reject) => {
+        open.add(signal);
+        most = Math.max(most, open.size);
+        signal.addEventListener("abort", () => {
+          open.delete(signal);
+          reject(signal.reason);
+        });
+        answer = resolve;
+      });
+    answers.push(latest.ask(ask));
+  }
+  answer("tree 10");
+  expect(await Promise.all(answers)).toEqual([...Array(9).fill(null), "tree 10"]);
+  expect(most).toBe(1);
+});

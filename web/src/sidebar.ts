@@ -1,5 +1,5 @@
 import uFuzzy from "@leeoniya/ufuzzy";
-import { send, whileBusy } from "./api.ts";
+import { Latest, send, whileBusy } from "./api.ts";
 import { copyButton } from "./copy.ts";
 import { fileIcon, icon, iconButton } from "./icons.ts";
 import { firstKey, hint, isPlainClick, shouldHandle } from "./keys.ts";
@@ -253,7 +253,8 @@ export function setCurrent(path: string | null) {
 }
 
 /** Loads the tree again, keeping the open folders, the sort and the filter.
- * Returns the number of files, or null when a later call replaced this one. */
+ * Returns the number of files, or null when a later call replaced this one.
+ * While mdame is busy, it keeps the tree that it shows and asks again. */
 export function refreshTree(): Promise<number | null> {
   return refetch();
 }
@@ -269,9 +270,13 @@ export function refusal(): string | undefined {
 
 /** `/api/tree` as text: a refetch compares it with the last one before it
  * parses it. */
-async function treeText() {
-  return (await send("GET", "/api/tree")).text();
+async function treeText(signal?: AbortSignal) {
+  return (await send("GET", "/api/tree", undefined, {}, signal)).text();
 }
+
+/** In a large folder, a tab under steady writes would otherwise fill the
+ * queue of mdame with its own trees that a newer one replaced. */
+const trees = new Latest();
 
 interface MountOptions {
   root: string;
@@ -601,11 +606,9 @@ export async function mount(
     );
   }
 
-  let fetches = 0;
   refetch = async () => {
-    const id = ++fetches;
-    const text = await treeText();
-    if (id !== fetches) return null;
+    const text = await trees.ask(treeText);
+    if (text === null) return null;
     // An event in a large folder gives the same tree, often.
     if (text === fetchedText) return allFiles.length;
     fetchedText = text;

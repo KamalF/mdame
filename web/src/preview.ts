@@ -1,4 +1,4 @@
-import { api, type ApiError } from "./api.ts";
+import { api, type ApiError, isBusy } from "./api.ts";
 import { serial } from "./serial.ts";
 import { articleFor, message, morphInto, prepare } from "./view.ts";
 import { watchWide } from "./wide.ts";
@@ -19,7 +19,10 @@ export function overRenderLimit(text: string): boolean {
   return text.length * 3 > RENDER_LIMIT && encoder.encode(text).length > RENDER_LIMIT;
 }
 
-async function render(path: string, content: string): Promise<HTMLElement> {
+/** The preview of `content`, or null when mdame is busy rendering other
+ * files and `keep`: the preview keeps its last render, and the next change
+ * asks again. */
+async function render(path: string, content: string, keep: boolean): Promise<HTMLElement | null> {
   if (overRenderLimit(content)) {
     // The same notice as `document::preview`.
     return articleFor('<p class="mdame-notice">This file is over 1 MB, too large to preview.</p>');
@@ -28,6 +31,7 @@ async function render(path: string, content: string): Promise<HTMLElement> {
     const { html } = await api<{ html: string }>("POST", "/api/render", { path, content });
     return articleFor(html);
   } catch (error) {
+    if (keep && isBusy(error)) return null;
     const article = document.createElement("article");
     article.className = "mdame-document";
     message(article, (error as ApiError).message);
@@ -60,8 +64,9 @@ export function show(el: HTMLElement, path: string, content: string) {
     if (!next) return;
     const { el, path, content } = next;
     next = null;
-    const article = await render(path, content);
     const shown = el.querySelector<HTMLElement>(":scope > article") ?? undefined;
+    const article = await render(path, content, shown !== undefined);
+    if (!article) return;
     const change = await prepare(article, shown);
     if (target !== el) return;
     if (shown) morphInto(shown, article, change);

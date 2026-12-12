@@ -65,6 +65,12 @@
   most. 15,000 searches in 2 s delayed the next view by 108 s, and 14,000
   that announced a body that they did not send kept 14,000 connections open
   and delayed the next tree by 150 s.
+- A client that asks for many views of a file and leaves before the answers
+  no longer makes mdame hold the memory of each render. Files render two at a
+  time, up to 16 requests wait for their turn, and each waits 10 s at most. A
+  request past either limit gets 503: the view keeps what it shows and asks
+  again after a pause, and the preview of the editor keeps its last render. 8
+  views of a crafted table of 1 MB took 3.4 GB, and now take 0.9 GB.
 - A client of the live updates can no longer make mdame hold a large message
   that it sends, or the answers to its pings that it does not read. The page
   sends no message, so a message over 4 KiB closes the connection.

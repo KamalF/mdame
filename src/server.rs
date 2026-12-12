@@ -4,11 +4,11 @@ use crate::error::{ApiError, io_message};
 use crate::file_body::FileBody;
 use crate::history::{self, Revision};
 use crate::keys::Bindings;
+use crate::queue::{RENDERS, WALKS};
 use crate::search;
 use crate::themes;
 use crate::token::{new_token, same_secret, write_token};
 use crate::tree;
-use crate::walk_queue;
 use crate::watch::Event;
 use crate::ws;
 use axum::{
@@ -418,7 +418,7 @@ fn content_type(path: &str) -> &'static str {
 }
 
 async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Tree>, ApiError> {
-    let tree = walk_queue::run(move || tree::build(&app.workspace)).await?;
+    let tree = WALKS.run(move || tree::build(&app.workspace)).await?;
     Ok(Json(tree))
 }
 
@@ -437,7 +437,9 @@ async fn search(
             "q is empty: give the phrase to search for".to_owned(),
         ));
     }
-    let results = walk_queue::run(move || search::search(&app.workspace, &query.q)).await?;
+    let results = WALKS
+        .run(move || search::search(&app.workspace, &query.q))
+        .await?;
     Ok(Json(results))
 }
 
@@ -453,8 +455,9 @@ async fn file(
     let Query(query) = query?;
     let path = query.path.clone();
     let read_only = app.read_only;
-    let view =
-        tokio::task::spawn_blocking(move || document::view(&app.workspace.dir, &path)).await?;
+    let view = RENDERS
+        .run(move || document::view(&app.workspace.dir, &path))
+        .await?;
     let mut view = view.map_err(|error| file_error(&query.path, error))?;
     view.editable &= !read_only;
     Ok(Json(view))
@@ -540,8 +543,9 @@ async fn render(
 ) -> Result<Json<Rendered>, ApiError> {
     let Json(request) = body?;
     let path = request.path.clone();
-    let html =
-        tokio::task::spawn_blocking(move || document::preview(&path, &request.content)).await?;
+    let html = RENDERS
+        .run(move || document::preview(&path, &request.content))
+        .await?;
     html.map(|html| Json(Rendered { html }))
         .map_err(|error| file_error(&request.path, error))
 }

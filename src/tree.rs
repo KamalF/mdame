@@ -77,7 +77,7 @@ const WALK_THREADS: usize = 4;
 
 /// One walk at a time: `MAX_IGNORE_BYTES` then bounds the memory of all the
 /// walks, not of each one. The requests of clients first wait for their
-/// turn in `walk_queue`, with no thread.
+/// turn in `queue::WALKS`, with no thread.
 pub(crate) static WALKING: Mutex<()> = Mutex::new(());
 
 /// The files that the walker reads in each folder, for its ignore rules.

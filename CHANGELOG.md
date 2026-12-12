@@ -45,11 +45,13 @@
 
 ### Security
 
-- mdame closes a connection that sends no request within 10 s, that stays
-  idle for 10 s, or that reads nothing of its answers for 30 s. A program
-  that keeps sending requests, or reads its answers slowly, still keeps its
-  connections. A tab that reads nothing for 30 s, as in a stopped browser,
-  connects again.
+- mdame closes an HTTP connection that sends no request within 10 s or that
+  stays idle for 10 s, and any connection that reads nothing of its answers
+  for 30 s. A program that keeps sending requests, or reads its answers
+  slowly, still keeps its connections. A tab that reads nothing for 30 s, as
+  in a stopped browser, connects again. A tab keeps the connection of its
+  live updates open while idle, since it carries the events: such a
+  connection now holds about 6 KiB, not 134 KiB.
 - mdame sends a raw file in chunks as it reads it, so a client that asks for
   large files and reads them slowly no longer makes mdame hold each file in
   memory. A raw file over 64 MB now opens too.

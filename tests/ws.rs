@@ -153,6 +153,25 @@ async fn pongs_that_the_client_does_not_read_are_not_held() {
     drop(client);
 }
 
+/// The write buffer must fit the largest event: a rename of two paths of
+/// 4,350 bytes, the longest that inotify reports under a root, each byte a
+/// control character that JSON writes in 6 bytes.
+#[tokio::test]
+async fn the_largest_event_reaches_the_tab() {
+    let (state, url) = served(common::local()).await;
+    let mut client = connect(&url).await;
+
+    let path = "\u{1}".repeat(4350);
+    let renamed = Event::Renamed {
+        from: path.clone(),
+        to: path,
+    };
+    let json = serde_json::to_string(&renamed).unwrap();
+    assert!(json.len() > 52_000, "{} bytes", json.len());
+    state.events.send(renamed).unwrap();
+    assert_eq!(next_text(&mut client).await, json);
+}
+
 /// A tab keeps its socket open, idle, for as long as it shows the page.
 #[tokio::test]
 async fn the_header_timeout_does_not_close_a_socket() {

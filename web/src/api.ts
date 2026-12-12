@@ -7,7 +7,8 @@ export interface State {
   /** The built-ins, then the user themes. */
   themes: string[];
   /** `--read-only`: the routes that write, and the preview and the
-   * revisions of the editor, answer 403. */
+   * revisions of the editor, answer 403. The source answers 413 over
+   * 1 MB. */
   read_only: boolean;
   /** The keys of each action of the page. */
   keys: Bindings;

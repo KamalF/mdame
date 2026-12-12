@@ -1,5 +1,5 @@
 use crate::app::{Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, print_urls};
-use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, SaveError, View};
+use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, RENDER_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
 use crate::file_body::FileBody;
 use crate::history::{self, Revision};
@@ -466,8 +466,17 @@ async fn source(
 ) -> Result<impl IntoResponse, ApiError> {
     let Query(query) = query?;
     let path = query.path.clone();
+    // A read-only page asks only to compare a moved file with the `source`
+    // of its view: a longer text cannot match, and its answer, which a
+    // client that reads slowly makes mdame hold, can be 50 MB.
+    let limit = if app.read_only {
+        RENDER_LIMIT
+    } else {
+        EDIT_LIMIT
+    };
     let source =
-        tokio::task::spawn_blocking(move || document::source(&app.workspace.dir, &path)).await?;
+        tokio::task::spawn_blocking(move || document::source(&app.workspace.dir, &path, limit))
+            .await?;
     let source = source.map_err(|error| file_error(&query.path, error))?;
     Ok(([(header::ETAG, etag(&source.version))], Json(source)))
 }

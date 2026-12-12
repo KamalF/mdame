@@ -123,15 +123,16 @@ pub struct Source {
     pub modified: u64,
 }
 
-/// The text of the file at `path`, for the editor. A file that the editor
-/// may not open, or that is not UTF-8, gives `Unsupported`: a lossy load
-/// would corrupt the file on the next save.
-pub fn source(dir: &Dir, path: &str) -> io::Result<Source> {
+/// The text of the file at `path`, for the editor. Over `limit` gives
+/// `FileTooLarge`. A file that the editor may not open, or that is not
+/// UTF-8, gives `Unsupported`: a lossy load would corrupt the file on the
+/// next save.
+pub fn source(dir: &Dir, path: &str, limit: u64) -> io::Result<Source> {
     let (file, metadata, _) = open_editable(dir, path, OpenOptions::new().read(true))?;
-    if metadata.len() > EDIT_LIMIT {
+    if metadata.len() > limit {
         return Err(too_large());
     }
-    let bytes = read_at_most(&file, EDIT_LIMIT)?;
+    let bytes = read_at_most(&file, limit)?;
     let version = version(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| not_text())?;
     Ok(Source {
@@ -279,7 +280,7 @@ pub fn restore(
 ) -> Result<Saved, SaveError> {
     let text = revision(dir, path, id)?;
     // A write by another program after this read makes the save refuse.
-    let current = source(dir, path)?.version;
+    let current = source(dir, path, EDIT_LIMIT)?.version;
     save(dir, root, keep, path, &text, &current)
 }
 
@@ -582,7 +583,9 @@ mod tests {
                 }
             });
             // Without the second open, about one in three fails.
-            let failed = (0..2000).filter_map(|_| source(&dir, "a.md").err()).next();
+            let failed = (0..2000)
+                .filter_map(|_| source(&dir, "a.md", EDIT_LIMIT).err())
+                .next();
             stop.store(true, Ordering::Relaxed);
             failed
         });

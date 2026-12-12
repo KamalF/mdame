@@ -59,12 +59,14 @@
   no longer delays the view of a file or the tree, and no longer makes mdame
   keep its connections open. The walks of the folder run one at a time, up to
   16 requests wait for their turn, with no thread, and each waits 10 s at
-  most. A request past either limit gets 503, the tree keeps what it shows,
-  and the search says to try again. A request whose client left never walks
-  the folder, if mdame sees that the client left; otherwise it waits 10 s at
-  most. 15,000 searches in 2 s delayed the next view by 108 s, and 14,000
-  that announced a body that they did not send kept 14,000 connections open
-  and delayed the next tree by 150 s.
+  most. A request past either limit gets 503: the tree keeps what it shows and
+  asks again after a pause, and the search says to try again. A tab aborts its
+  request of a tree when it asks for a newer one, so that its own trees do not
+  fill the queue. A request whose client left never walks the folder, if mdame
+  sees that the client left; otherwise it waits 10 s at most. 15,000 searches
+  in 2 s delayed the next view by 108 s, and 14,000 that announced a body that
+  they did not send kept 14,000 connections open and delayed the next tree by
+  150 s.
 - A client that asks for many views of a file and leaves before the answers
   no longer makes mdame hold the memory of each render. Files render two at a
   time, up to 16 requests wait for their turn, and each waits 10 s at most. A

@@ -13,6 +13,7 @@ pub mod server;
 pub mod themes;
 mod token;
 pub mod tree;
+mod walk_queue;
 pub mod watch;
 pub mod workspace;
 pub mod ws;

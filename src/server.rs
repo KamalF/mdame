@@ -8,6 +8,7 @@ use crate::search;
 use crate::themes;
 use crate::token::{new_token, same_secret, write_token};
 use crate::tree;
+use crate::walk_queue;
 use crate::watch::Event;
 use crate::ws;
 use axum::{
@@ -417,7 +418,7 @@ fn content_type(path: &str) -> &'static str {
 }
 
 async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Tree>, ApiError> {
-    let tree = tokio::task::spawn_blocking(move || tree::build(&app.workspace)).await?;
+    let tree = walk_queue::run(move || tree::build(&app.workspace)).await?;
     Ok(Json(tree))
 }
 
@@ -436,8 +437,7 @@ async fn search(
             "q is empty: give the phrase to search for".to_owned(),
         ));
     }
-    let results =
-        tokio::task::spawn_blocking(move || search::search(&app.workspace, &query.q)).await?;
+    let results = walk_queue::run(move || search::search(&app.workspace, &query.q)).await?;
     Ok(Json(results))
 }
 

@@ -42,18 +42,17 @@ export function errorFrom(status: number, body: ErrorBody | null): ApiError {
   return new ApiError("http_" + status, `the server answered ${status}`);
 }
 
-/** Whether mdame answered 503: too many requests wait to walk the folder,
- * so the same request may pass a moment later. */
+/** Whether mdame answered 503: too many requests wait to walk the folder
+ * or to render a file, so the same request may pass a moment later. */
 export function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === "busy";
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** What `ask` gives. While mdame is busy, asks again after a pause that
  * grows. */
-export async function whileBusy<T>(
-  ask: () => Promise<T>,
-  pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
-): Promise<T> {
+export async function whileBusy<T>(ask: () => Promise<T>, pause = sleep): Promise<T> {
   for (let failures = 0; ; failures++) {
     try {
       return await ask();
@@ -61,6 +60,39 @@ export async function whileBusy<T>(
       if (!isBusy(error)) throw error;
       await pause(retryDelay(failures));
     }
+  }
+}
+
+/** Requests of which only the newest counts, such as the view of the file
+ * on screen. Each one aborts the one before: its connection closes, so it
+ * leaves the queue of mdame and keeps no place there. */
+export class Latest {
+  private inFlight: AbortController | null = null;
+
+  /** What `ask` gives, as `whileBusy` does, or null once a newer request
+   * or `abort` replaced it. */
+  async ask<T>(ask: (signal: AbortSignal) => Promise<T>, pause = sleep): Promise<T | null> {
+    this.abort();
+    const controller = new AbortController();
+    this.inFlight = controller;
+    const { signal } = controller;
+    try {
+      const answer = await whileBusy(() => {
+        signal.throwIfAborted();
+        return ask(signal);
+      }, pause);
+      return signal.aborted ? null : answer;
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
+    } finally {
+      if (this.inFlight === controller) this.inFlight = null;
+    }
+  }
+
+  abort() {
+    this.inFlight?.abort();
+    this.inFlight = null;
   }
 }
 

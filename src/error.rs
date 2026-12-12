@@ -28,8 +28,8 @@ pub enum ApiError {
     PreconditionRequired(String),
     #[error("{0}")]
     TooLarge(String),
-    /// Too many requests wait to walk the workspace, or this one waited too
-    /// long.
+    /// Too many requests wait for a turn in a queue of `queue.rs`, or this
+    /// one waited too long.
     #[error("{0}")]
     Busy(&'static str),
     #[error("{0}")]

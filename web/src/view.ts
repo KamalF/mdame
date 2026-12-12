@@ -2,7 +2,7 @@ import "../styles/content.css";
 // After content.css, whose rules it overrides on paper.
 import "../styles/print.css";
 import { Idiomorph } from "idiomorph";
-import { api, type ApiError } from "./api.ts";
+import { api, type ApiError, Latest } from "./api.ts";
 import { clearBars, drawBars } from "./bars.ts";
 import { Seen } from "./changes.ts";
 import { copy } from "./copy.ts";
@@ -326,10 +326,15 @@ export function renameShown(path: string) {
   shown = { ...shown, path };
 }
 
+/** The requests of the view. While mdame is busy rendering other files,
+ * the view keeps what it shows and asks again. */
+const views = new Latest();
+
 /** The file, or null when it failed or request `id` is no longer the latest. */
 async function fetchFile(el: HTMLElement, path: string, id: number): Promise<FileView | null> {
   try {
-    const file = await api<FileView>("GET", `/api/file?path=${encodeURIComponent(path)}`);
+    const url = `/api/file?path=${encodeURIComponent(path)}`;
+    const file = await views.ask((signal) => api<FileView>("GET", url, undefined, signal));
     return id === request ? file : null;
   } catch (error) {
     // A click on another file meanwhile wins over this answer.
@@ -444,6 +449,7 @@ function notFound(el: HTMLElement, path: string, error: ApiError) {
  * `showFile` renders it anew. `editing` is the file that the editor opens. */
 export function forget(editing: string | null = null) {
   request++;
+  views.abort();
   shown = undefined;
   leaveFor(editing);
 }

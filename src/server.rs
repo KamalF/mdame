@@ -1,6 +1,7 @@
 use crate::app::{Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, print_urls};
 use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
+use crate::file_body::FileBody;
 use crate::history::{self, Revision};
 use crate::keys::Bindings;
 use crate::search;
@@ -11,7 +12,7 @@ use crate::watch::Event;
 use crate::ws;
 use axum::{
     Json, Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{
         DefaultBodyLimit, Path, Query, Request, State,
         rejection::{BytesRejection, JsonRejection, QueryRejection},
@@ -723,20 +724,29 @@ fn file_error(path: &str, error: io::Error) -> ApiError {
 const RAW_CSP: &str =
     "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
 
+/// A `HEAD` gets the headers of the `GET`, and axum drops the body unread:
+/// it opens the file and reads nothing.
 async fn raw(
     State(app): State<Arc<AppState>>,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
     let relative = path.clone();
-    let (bytes, content_type) =
-        tokio::task::spawn_blocking(move || document::raw(&app.workspace.dir, &relative))
-            .await?
-            .map_err(|error| file_error(&path, error))?;
+    let raw = tokio::task::spawn_blocking(move || document::raw(&app.workspace.dir, &relative))
+        .await?
+        .map_err(|error| file_error(&path, error))?;
     let headers = [
-        (header::CONTENT_TYPE, content_type),
-        (header::CONTENT_SECURITY_POLICY, RAW_CSP),
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(raw.content_type),
+        ),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(RAW_CSP),
+        ),
+        (header::CONTENT_LENGTH, HeaderValue::from(raw.len)),
     ];
-    Ok((headers, bytes).into_response())
+    let body = Body::new(FileBody::new(raw.file, raw.len));
+    Ok((headers, body).into_response())
 }
 
 pub fn router(app_state: Arc<AppState>) -> Router {

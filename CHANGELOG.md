@@ -50,6 +50,9 @@
   that keeps sending requests, or reads its answers slowly, still keeps its
   connections. A tab that reads nothing for 30 s, as in a stopped browser,
   connects again.
+- mdame sends a raw file in chunks as it reads it, so a client that asks for
+  large files and reads them slowly no longer makes mdame hold each file in
+  memory. A raw file over 64 MB now opens too.
 - A FIFO put in place of a file after mdame checked it no longer blocks the
   view, a save, the search or the revisions: mdame refuses it at once.
 - On Linux, live updates no longer follow a link that replaced a folder: a

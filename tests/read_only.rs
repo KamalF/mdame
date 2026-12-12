@@ -1,5 +1,5 @@
-//! `--read-only`: the routes that write, and the preview of the editor,
-//! answer 403 and change nothing.
+//! `--read-only`: the routes that write, the preview and the revisions of
+//! the editor answer 403, and change nothing.
 
 mod common;
 
@@ -100,15 +100,33 @@ async fn the_preview_of_the_editor_is_refused() {
     );
 }
 
+/// Only the revisions panel of the editor asks for them, and a read-only
+/// page loads no editor.
+#[tokio::test]
+async fn the_revisions_of_the_editor_are_refused() {
+    let dir = common::tempdir();
+    for uri in [
+        "/api/history?path=a.md",
+        "/api/history/view?path=a.md&id=1.md",
+    ] {
+        let response = send_body(read_only(dir.path()), Method::GET, uri, &[HOST], "").await;
+        let (status, error) = status_and_json(response).await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(
+            error["error"]["message"],
+            "mdame is read-only: restart it without --read-only to change files",
+            "{uri}"
+        );
+    }
+}
+
+/// The view asks for `/api/source` too: it finds where its file moved by
+/// the text of the file.
 #[tokio::test]
 async fn the_routes_that_read_still_answer() {
     let dir = common::tempdir();
-    let cases = [
-        "/api/file?path=a.md",
-        "/api/source?path=a.md",
-        "/api/history?path=a.md",
-        "/raw/a.md",
-    ];
+    let cases = ["/api/file?path=a.md", "/api/source?path=a.md", "/raw/a.md"];
     for uri in cases {
         let response = send_body(read_only(dir.path()), Method::GET, uri, &[HOST], "").await;
         assert_eq!(response.status(), StatusCode::OK, "{uri}");

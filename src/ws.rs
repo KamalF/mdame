@@ -12,14 +12,19 @@ use crate::watch::Event;
 
 /// The page sends no message, only control frames of 125 bytes at most:
 /// a larger message closes the socket, so that a client cannot make mdame
-/// hold the 64 MB that axum allows.
+/// hold the 64 MB that axum allows. It is the size of the read buffer too,
+/// which each socket keeps while idle: tungstenite's 128 KiB made 2,000
+/// idle sockets hold 268 MB.
 const MESSAGE_LIMIT: usize = 4 * 1024;
 
-/// The write buffer of 128 KiB, and one event. A client that sends pings
-/// and reads none of the pongs would otherwise make mdame hold them all.
-/// Over the limit, tungstenite keeps only the last pong, and an event that
-/// does not fit closes the socket.
-const WRITE_BUFFER_LIMIT: usize = 256 * 1024;
+/// The largest event, of about 51 KiB, and some pongs. That event is a
+/// rename of two paths of 4,350 bytes, the longest that inotify reports
+/// under a root, and JSON writes a control character in 6 bytes. A client
+/// that sends pings and reads none of the pongs would otherwise make mdame
+/// hold them all. Over the limit, tungstenite keeps only the last pong, and
+/// an event that does not fit closes the socket. The buffer keeps the size
+/// that the pongs gave it, so the limit bounds what an idle socket holds.
+const WRITE_BUFFER_LIMIT: usize = 56 * 1024;
 
 /// Subscribes before the upgrade, so that no event is lost while the
 /// connection opens.
@@ -30,6 +35,10 @@ pub async fn handler(
 ) -> Response {
     let events = app.events.subscribe();
     upgrade
+        .read_buffer_size(MESSAGE_LIMIT)
+        // `forward` waits until each event is written, so there is nothing
+        // to gather before a write.
+        .write_buffer_size(0)
         .max_message_size(MESSAGE_LIMIT)
         .max_frame_size(MESSAGE_LIMIT)
         .max_write_buffer_size(WRITE_BUFFER_LIMIT)

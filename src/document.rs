@@ -19,9 +19,6 @@ use crate::workspace::{fd_path, in_git_or_mdame, is_hidden, open_regular};
 /// text over it.
 pub const RENDER_LIMIT: u64 = 1024 * 1024;
 
-/// `/raw` reads a file whole, into memory.
-pub const RAW_LIMIT: u64 = 64 * 1024 * 1024;
-
 pub const EDIT_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// A pasted or dropped image: a screenshot is a few MB.
@@ -100,14 +97,21 @@ fn not_viewable() -> io::Error {
     io::Error::new(ErrorKind::Unsupported, "not a viewable file")
 }
 
-/// The bytes of the file at `path` and the type to serve them with. Over
-/// `RAW_LIMIT` gives `FileTooLarge`.
-pub fn raw(dir: &Dir, path: &str) -> io::Result<(Vec<u8>, &'static str)> {
+pub struct Raw {
+    pub file: std::fs::File,
+    /// The length of the file at its open.
+    pub len: u64,
+    pub content_type: &'static str,
+}
+
+/// The file at `path`, open, and the type to serve it with.
+pub fn raw(dir: &Dir, path: &str) -> io::Result<Raw> {
     let (file, metadata) = open_file(dir, path, OpenOptions::new().read(true))?;
-    if metadata.len() > RAW_LIMIT {
-        return Err(too_large());
-    }
-    Ok((read_at_most(&file, RAW_LIMIT)?, render::raw_type(path)))
+    Ok(Raw {
+        file: file.into_std(),
+        len: metadata.len(),
+        content_type: render::raw_type(path),
+    })
 }
 
 #[derive(Debug, Serialize)]

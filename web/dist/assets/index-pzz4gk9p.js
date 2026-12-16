@@ -1,0 +1,1 @@
+import{Je,Fo,Uo,qo,ol}from"./main-cn81saqx.js";import"./main-3tcmn2dd.js";import"./main-4se24qzc.js";import"./main-jmzb4wag.js";export{ol as javascript,Je as javascriptLanguage,Uo as jsxLanguage,qo as tsxLanguage,Fo as typescriptLanguage};

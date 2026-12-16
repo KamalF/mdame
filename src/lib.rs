@@ -2,7 +2,6 @@ pub mod app;
 pub mod config;
 pub mod document;
 pub mod error;
-mod file_body;
 pub mod handoff;
 pub mod history;
 pub mod keys;

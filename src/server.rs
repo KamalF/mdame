@@ -1,7 +1,6 @@
 use crate::app::{Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, print_urls};
 use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, RENDER_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
-use crate::file_body::FileBody;
 use crate::history::{self, Revision};
 use crate::keys::Bindings;
 use crate::queue::{RENDERS, WALKS};
@@ -23,12 +22,14 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use futures_util::stream;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, PoisonError};
+use tokio::io::AsyncReadExt;
 
 #[derive(Serialize)]
 struct StateResponse {
@@ -763,8 +764,22 @@ async fn raw(
         ),
         (header::CONTENT_LENGTH, HeaderValue::from(raw.len)),
     ];
-    let body = Body::new(FileBody::new(raw.file, raw.len));
-    Ok((headers, body).into_response())
+    Ok((headers, file_body(raw.file, raw.len)).into_response())
+}
+
+/// The first `len` bytes of `file`, read as the client takes them: a client
+/// that reads slowly makes mdame hold a few chunks, not the whole file.
+/// `len` is the `Content-Length` of the answer. If the file grows, the rest
+/// stays unsent. If it gets shorter, hyper closes the connection, so the
+/// client sees a cut answer.
+fn file_body(file: fs::File, len: u64) -> Body {
+    const CHUNK: u64 = 64 * 1024;
+    let file = tokio::fs::File::from_std(file).take(len);
+    Body::from_stream(stream::try_unfold(file, |mut file| async {
+        let mut chunk = Vec::with_capacity(file.limit().min(CHUNK) as usize);
+        let read = file.read_buf(&mut chunk).await?;
+        io::Result::Ok((read > 0).then_some((chunk, file)))
+    }))
 }
 
 pub fn router(app_state: Arc<AppState>) -> Router {

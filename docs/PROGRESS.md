@@ -1422,6 +1422,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - The watcher runs as long as mdame. It stopped when it was dropped, for the workspace picker, which is gone since milestone 8. Its thread now owns the debouncer, and the tests wait for its first `resync`. The route tests no longer start a watcher. `with_follow_symlinks(false)` is gone: in notify 9.0.0, inotify reads it for recursive watches only, and mdame has none, and FSEvents never reads it.
 - `document.rs` checks the size of a file in one place, `read_at_most`, so the save and the revisions refuse a file that is too large before they read it, as the view did. The search takes the flat list of files from `tree::files`: it built the nested tree, then flattened it.
 - Six tests that repeated another one go. The refused paths of the editor become one matrix in `tests/routes.rs`, which also covers the two routes of the revisions. Without either of the two checks of `open_editable`, it fails.
+- `/raw` streams the file through `Body::from_stream` and `stream::try_unfold`, in place of `FileBody`, a body of hyper written by hand. The answer keeps its `Content-Length`, so hyper closes the connection when the file gets shorter. `futures-util` becomes a direct dependency: axum depends on it already.
 
 ## Next
 

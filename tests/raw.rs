@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use axum::http::{Method, StatusCode, header};
@@ -8,6 +9,9 @@ use axum::response::Response;
 use common::{HOST, send, send_body};
 use futures_util::StreamExt;
 use mdame::app::AppState;
+use mdame::serve::LIMITS;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 const SANDBOX: &str =
     "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
@@ -100,6 +104,38 @@ async fn file_comes_in_chunks_as_it_is_read() {
         chunks.concat() == content,
         "the chunks differ from the file"
     );
+}
+
+#[tokio::test]
+async fn a_file_that_grows_is_sent_up_to_its_length_at_the_open() {
+    let dir = common::tempdir();
+    let response = get_raw(workspace(dir.path()), "page.html").await;
+    let path = dir.path().join("ws/page.html");
+    let mut file = fs::File::options().append(true).open(path).unwrap();
+    file.write_all(b"more").unwrap();
+    assert_eq!(body(response).await, b"<script>alert(1)</script>");
+}
+
+/// The client must not take the part that it got for the whole file.
+#[tokio::test]
+async fn a_file_that_gets_shorter_closes_the_connection() {
+    let dir = common::tempdir();
+    let state = workspace(dir.path());
+    // More than the buffers of the two sockets hold.
+    sparse(dir.path(), "huge.bin", 64 * 1024 * 1024);
+    let (_, addr) = common::served(state, LIMITS).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET /raw/huge.bin HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = vec![0; 1024];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert!(String::from_utf8_lossy(&answer).contains("content-length: 67108864\r\n"));
+
+    sparse(dir.path(), "huge.bin", 0);
+    let closed = async { while stream.read(&mut answer).await.is_ok_and(|read| read > 0) {} };
+    // Before the header limit closes an idle connection.
+    let limit = LIMITS.header / 2;
+    tokio::time::timeout(limit, closed).await.unwrap();
 }
 
 #[tokio::test]

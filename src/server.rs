@@ -60,7 +60,7 @@ async fn state(State(app): State<Arc<AppState>>) -> Result<Json<StateResponse>, 
         },
         themes,
         read_only: app.read_only,
-        keys: app.config.bindings.clone(),
+        keys: app.config.keys.clone(),
     }))
 }
 

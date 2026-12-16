@@ -28,13 +28,9 @@ pub enum KeyList {
     Many(Vec<String>),
 }
 
-/// The table as `config.toml` gives it: action names to keys.
-#[derive(Debug, Default, PartialEq, Deserialize)]
-#[serde(transparent)]
-pub struct Keys(BTreeMap<String, KeyList>);
-
 /// The keys of each action, the defaults where the table sets none.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "BTreeMap<String, KeyList>")]
 pub struct Bindings(BTreeMap<&'static str, Vec<String>>);
 
 impl Default for Bindings {
@@ -47,14 +43,16 @@ impl Default for Bindings {
     }
 }
 
-impl Keys {
-    /// The keys of each action. A misspelled action, two actions on one
-    /// key, or a key that is not one character, give an error: the page
-    /// could not tell which action a key press means. So does a key listed
-    /// twice, which the check of two actions would name as one action twice.
-    pub fn bindings(&self) -> Result<Bindings, String> {
+impl TryFrom<BTreeMap<String, KeyList>> for Bindings {
+    type Error = String;
+
+    /// From the table as `config.toml` gives it. A misspelled action, two
+    /// actions on one key, or a key that is not one character, give an
+    /// error: the page could not tell which action a key press means. So
+    /// does a key listed twice.
+    fn try_from(table: BTreeMap<String, KeyList>) -> Result<Bindings, String> {
         let mut bindings = Bindings::default();
-        for (action, set) in &self.0 {
+        for (action, set) in table {
             let Some(keys) = bindings.0.get_mut(action.as_str()) else {
                 let actions: Vec<&str> = DEFAULTS.iter().map(|(action, _)| *action).collect();
                 return Err(format!(
@@ -63,8 +61,8 @@ impl Keys {
                 ));
             };
             match set {
-                KeyList::One(key) => *keys = vec![key.clone()],
-                KeyList::Many(list) => keys.clone_from(list),
+                KeyList::One(key) => *keys = vec![key],
+                KeyList::Many(list) => *keys = list,
             }
             if keys.is_empty() {
                 return Err(format!("keys.{action}: give at least one key"));
@@ -74,20 +72,22 @@ impl Keys {
                     "keys.{action}: {key:?} is not one character: give a letter, a digit or a sign, such as \"e\" or \"/\""
                 ));
             }
-            let mut listed = keys.iter().enumerate();
-            if let Some((_, key)) = listed.find(|(index, key)| keys[..*index].contains(key)) {
-                return Err(format!(
-                    "keys.{action}: {key:?} is listed twice: list it once"
-                ));
-            }
         }
         let mut owners: BTreeMap<&str, &str> = BTreeMap::new();
         for (action, keys) in &bindings.0 {
             for key in keys {
-                if let Some(other) = owners.insert(key, action) {
-                    return Err(format!(
-                        "keys: {key:?} is the key of both {other} and {action}: give one of them another key"
-                    ));
+                match owners.insert(key, action) {
+                    None => {}
+                    Some(other) if other == *action => {
+                        return Err(format!(
+                            "keys.{action}: {key:?} is listed twice: list it once"
+                        ));
+                    }
+                    Some(other) => {
+                        return Err(format!(
+                            "keys: {key:?} is the key of both {other} and {action}: give one of them another key"
+                        ));
+                    }
                 }
             }
         }
@@ -107,7 +107,7 @@ mod tests {
     use super::*;
 
     fn bindings(toml: &str) -> Result<Bindings, String> {
-        toml::from_str::<Keys>(toml).unwrap().bindings()
+        toml::from_str(toml).map_err(|error: toml::de::Error| error.message().to_owned())
     }
 
     fn keys_of(bindings: &Bindings, action: &str) -> Vec<String> {
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn a_value_of_the_wrong_type_says_what_to_give() {
         for bad in ["1", "[\"a\", 2]", "true", "{ key = \"e\" }"] {
-            let error = toml::from_str::<Keys>(&format!("edit = {bad}\n"))
+            let error = toml::from_str::<Bindings>(&format!("edit = {bad}\n"))
                 .unwrap_err()
                 .to_string();
             assert!(

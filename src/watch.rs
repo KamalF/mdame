@@ -224,8 +224,12 @@ impl Folders {
             });
             // The root cannot be read, maybe for a moment, such as for a
             // lack of file descriptors: the watches stay, so that the next
-            // change of a folder walks again.
+            // change of a folder walks again. After lost events, that walk must
+            // watch every folder again, so they count as not watched.
             if walked.is_empty() {
+                if rescan {
+                    self.watched.retain(|folder| *folder == self.root);
+                }
                 break;
             }
             for (path, is_folder) in walked {
@@ -666,6 +670,54 @@ mod tests {
         assert_eq!(folders.watched, expected);
     }
 
+    /// Writes `path`, and waits for its event.
+    #[cfg(target_os = "linux")]
+    fn assert_event_of(path: &Path, received: &mpsc::Receiver<DebounceEventResult>) {
+        std::fs::write(path, "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Ok(batch) =
+            received.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            let batch = batch.unwrap();
+            if batch
+                .iter()
+                .any(|event| event.paths.iter().any(|changed| changed == path))
+            {
+                return;
+            }
+        }
+        panic!("no event for {}", path.display());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn after_a_rescan_with_no_access_to_the_root_the_next_walk_watches_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::workspace::tempdir();
+        let root = tmp.path().canonicalize().unwrap();
+        let chmod = |mode| {
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let (mut debouncer, received) = debouncer();
+        let mut folders = Folders {
+            root: root.clone(),
+            watched: HashSet::new(),
+        };
+        folders.update(&mut debouncer, &[]);
+        std::fs::remove_dir(root.join("docs")).unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        // The batch is lost, as in an overflow.
+        while received.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        chmod(0o000);
+        let rescan = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        folders.update(&mut debouncer, &[rescan]);
+        chmod(0o700);
+        folders.update(&mut debouncer, &[]);
+
+        assert_event_of(&root.join("docs/a.md"), &received);
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn after_a_rescan_a_folder_created_again_is_watched_again() {
@@ -686,21 +738,7 @@ mod tests {
         let rescan = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
         folders.update(&mut debouncer, &[rescan]);
 
-        let written = root.join("docs/a.md");
-        std::fs::write(&written, "").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while let Ok(batch) =
-            received.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
-            if batch
-                .unwrap()
-                .iter()
-                .any(|event| event.paths.contains(&written))
-            {
-                return;
-            }
-        }
-        panic!("no event for {}", written.display());
+        assert_event_of(&root.join("docs/a.md"), &received);
     }
 
     #[test]

@@ -298,3 +298,15 @@ fn a_start_closes_the_state_folder_to_other_accounts() {
     let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
 }
+
+/// Each code costs a file to open, before mdame knows the client.
+#[tokio::test]
+async fn only_the_first_code_of_a_request_is_looked_up() {
+    let (dir, state) = running(&[("a.md", b"")]);
+    let app = router(state);
+    let (_, code) = find(&dir, &ws(&dir, "a.md")).unwrap();
+    let never = "d".repeat(32);
+    let response = send_to(&app, &format!("/?c={never}&c={code}"), &[HOST]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(code_file(&dir, ADDR, &code).exists());
+}

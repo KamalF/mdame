@@ -687,6 +687,22 @@ mod tests {
     }
 
     #[test]
+    fn a_gitignore_of_a_subfolder_adds_to_those_above_it() {
+        for repository in [true, false] {
+            let root = crate::workspace::tempdir();
+            if repository {
+                fs::create_dir(root.path().join(".git")).unwrap();
+            }
+            fs::write(root.path().join(".gitignore"), "a.md\n").unwrap();
+            for file in ["sub/a.md", "sub/b.md", "sub/c.md"] {
+                write(root.path(), file, 1);
+            }
+            fs::write(root.path().join("sub/.gitignore"), "b.md\n").unwrap();
+            assert_eq!(tree_paths(&walk(root.path())), ["", "sub", "sub/c.md"]);
+        }
+    }
+
+    #[test]
     fn gitignore_above_the_repository_does_not_apply() {
         let parent = crate::workspace::tempdir();
         fs::write(parent.path().join(".gitignore"), "*.md\n").unwrap();

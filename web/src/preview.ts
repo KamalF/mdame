@@ -1,4 +1,4 @@
-import { api, type ApiError, isBusy } from "./api.ts";
+import { api, type ApiError, isBusy, isHeld } from "./api.ts";
 import { watchLayout } from "./layout.ts";
 import { serial } from "./serial.ts";
 import { articleFor, message, morphInto, prepare } from "./view.ts";
@@ -7,23 +7,14 @@ import { articleFor, message, morphInto, prepare } from "./view.ts";
 const DELAY = 150;
 
 /** The server's `RENDER_LIMIT`: it renders no text over 1 MB, in UTF-8. */
-export const RENDER_LIMIT = 1024 * 1024;
+const RENDER_LIMIT = 1024 * 1024;
 
-const encoder = new TextEncoder();
-
-/** Whether the server would answer `text` with its notice: a request of
- * up to 8 MB at each typing pause, for one line. */
-export function overRenderLimit(text: string): boolean {
-  // A UTF-16 unit takes 1 to 3 bytes.
-  if (text.length > RENDER_LIMIT) return true;
-  return text.length * 3 > RENDER_LIMIT && encoder.encode(text).length > RENDER_LIMIT;
-}
-
-/** The preview of `content`, or null when mdame is busy rendering other
- * files and `keep`: the preview keeps its last render, and the next change
- * asks again. */
+/** The preview of `content`. Null with `keep`, if mdame is away or busy
+ * rendering other files: the preview keeps its last render, and the next
+ * change or the reconnection asks again. */
 async function render(path: string, content: string, keep: boolean): Promise<HTMLElement | null> {
-  if (overRenderLimit(content)) {
+  // Not left to the server: each typing pause would send it up to 8 MB.
+  if (new Blob([content]).size > RENDER_LIMIT) {
     // The same notice as `document::preview`.
     return articleFor('<p class="mdame-notice">This file is over 1 MB, too large to preview.</p>');
   }
@@ -31,7 +22,7 @@ async function render(path: string, content: string, keep: boolean): Promise<HTM
     const { html } = await api<{ html: string }>("POST", "/api/render", { path, content });
     return articleFor(html);
   } catch (error) {
-    if (keep && isBusy(error)) return null;
+    if (keep && (isBusy(error) || isHeld())) return null;
     const article = document.createElement("article");
     article.className = "mdame-document";
     message(article, (error as ApiError).message);

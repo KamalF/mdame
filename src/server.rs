@@ -22,6 +22,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use cap_std::fs::Dir;
 use futures_util::stream;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
@@ -464,12 +465,27 @@ async fn file(
     Ok(Json(view))
 }
 
+/// What `work` gives for the file at `path`, on a thread of the blocking
+/// pool. `api_error` gets the path too, to name it in the message.
+async fn on_file<T: Send + 'static, E: Send + 'static>(
+    app: Arc<AppState>,
+    path: String,
+    api_error: fn(&str, E) -> ApiError,
+    work: impl FnOnce(&Dir, &str) -> Result<T, E> + Send + 'static,
+) -> Result<T, ApiError> {
+    let (done, path) = tokio::task::spawn_blocking(move || {
+        let done = work(&app.workspace.dir, &path);
+        (done, path)
+    })
+    .await?;
+    done.map_err(|error| api_error(&path, error))
+}
+
 async fn source(
     State(app): State<Arc<AppState>>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Query(query) = query?;
-    let path = query.path.clone();
+    let Query(FileQuery { path }) = query?;
     // A read-only page asks only to compare a moved file with the `source`
     // of its view: a longer text cannot match, and its answer, which a
     // client that reads slowly makes mdame hold, can be 50 MB.
@@ -478,10 +494,8 @@ async fn source(
     } else {
         EDIT_LIMIT
     };
-    let source =
-        tokio::task::spawn_blocking(move || document::source(&app.workspace.dir, &path, limit))
-            .await?;
-    let source = source.map_err(|error| file_error(&query.path, error))?;
+    let read = move |dir: &Dir, path: &str| document::source(dir, path, limit);
+    let source = on_file(app, path, file_error, read).await?;
     Ok(([(header::ETAG, etag(&source.version))], Json(source)))
 }
 
@@ -493,13 +507,9 @@ async fn revisions(
     State(app): State<Arc<AppState>>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Revision>>, ApiError> {
-    let Query(query) = query?;
-    let path = query.path.clone();
-    let revisions =
-        tokio::task::spawn_blocking(move || document::revisions(&app.workspace.dir, &path)).await?;
-    revisions
-        .map(Json)
-        .map_err(|error| file_error(&query.path, error))
+    let Query(FileQuery { path }) = query?;
+    let revisions = on_file(app, path, file_error, document::revisions).await?;
+    Ok(Json(revisions))
 }
 
 #[derive(Deserialize)]
@@ -517,14 +527,10 @@ async fn revision(
     State(app): State<Arc<AppState>>,
     query: Result<Query<RevisionQuery>, QueryRejection>,
 ) -> Result<Json<RevisionText>, ApiError> {
-    let Query(query) = query?;
-    let (path, id) = (query.path.clone(), query.id);
-    let content =
-        tokio::task::spawn_blocking(move || document::revision(&app.workspace.dir, &path, &id))
-            .await?;
-    content
-        .map(|content| Json(RevisionText { content }))
-        .map_err(|error| file_error(&query.path, error))
+    let Query(RevisionQuery { path, id }) = query?;
+    let read = move |dir: &Dir, path: &str| document::revision(dir, path, &id);
+    let content = on_file(app, path, file_error, read).await?;
+    Ok(Json(RevisionText { content }))
 }
 
 #[derive(Deserialize)]
@@ -563,23 +569,21 @@ async fn save(
     headers: HeaderMap,
     body: Result<Json<SaveRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Query(query) = query?;
-    let Json(request) = body?;
+    let Query(FileQuery { path }) = query?;
+    let Json(SaveRequest { content }) = body?;
     let base_version = if_match(&headers)?;
     let keep = app.config.snapshots_per_file();
-    let path = query.path.clone();
-    let saved = tokio::task::spawn_blocking(move || {
+    let write = move |dir: &Dir, path: &str| {
         document::save(
-            &app.workspace.dir,
-            || history::root(&app.workspace.dir),
+            dir,
+            || history::root(dir),
             keep,
-            &path,
-            &request.content,
+            path,
+            &content,
             &base_version,
         )
-    })
-    .await?;
-    let saved = saved.map_err(|error| save_error(&query.path, error))?;
+    };
+    let saved = on_file(app, path, save_error, write).await?;
     Ok(([(header::ETAG, etag(&saved.version))], Json(saved)))
 }
 
@@ -602,20 +606,11 @@ async fn restore(
     State(app): State<Arc<AppState>>,
     body: Result<Json<RestoreRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(request) = body?;
+    let Json(RestoreRequest { path, id }) = body?;
     let keep = app.config.snapshots_per_file();
-    let (path, id) = (request.path.clone(), request.id);
-    let restored = tokio::task::spawn_blocking(move || {
-        document::restore(
-            &app.workspace.dir,
-            || history::root(&app.workspace.dir),
-            keep,
-            &path,
-            &id,
-        )
-    })
-    .await?;
-    let restored = restored.map_err(|error| save_error(&request.path, error))?;
+    let write =
+        move |dir: &Dir, path: &str| document::restore(dir, || history::root(dir), keep, path, &id);
+    let restored = on_file(app, path, save_error, write).await?;
     Ok(([(header::ETAG, etag(&restored.version))], Json(restored)))
 }
 
@@ -647,16 +642,8 @@ async fn create(
     State(app): State<Arc<AppState>>,
     body: Result<Json<CreateRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(request) = body?;
-    let path = request.path.clone();
-    let created =
-        tokio::task::spawn_blocking(move || document::create(&app.workspace.dir, &path)).await?;
-    let created = created.map_err(|error| match error.kind() {
-        io::ErrorKind::AlreadyExists => {
-            ApiError::Conflict(format!("{}: the file exists", request.path))
-        }
-        _ => new_file_error(&request.path, error),
-    })?;
+    let Json(CreateRequest { path }) = body?;
+    let created = on_file(app, path, new_file_error, document::create).await?;
     Ok((
         StatusCode::CREATED,
         [(header::ETAG, etag(&created.version))],
@@ -695,12 +682,8 @@ async fn image(
         )),
         _ => ApiError::BadRequest(rejection.body_text()),
     })?;
-    let path = query.path.clone();
-    let saved = tokio::task::spawn_blocking(move || {
-        document::save_image(&app.workspace.dir, &path, &bytes)
-    })
-    .await?;
-    let path = saved.map_err(|error| new_file_error(&query.path, error))?;
+    let write = move |dir: &Dir, path: &str| document::save_image(dir, path, &bytes);
+    let path = on_file(app, query.path, new_file_error, write).await?;
     Ok((StatusCode::CREATED, Json(SavedImage { path })))
 }
 
@@ -749,10 +732,7 @@ async fn raw(
     State(app): State<Arc<AppState>>,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
-    let relative = path.clone();
-    let raw = tokio::task::spawn_blocking(move || document::raw(&app.workspace.dir, &relative))
-        .await?
-        .map_err(|error| file_error(&path, error))?;
+    let raw = on_file(app, path, file_error, document::raw).await?;
     let headers = [
         (
             header::CONTENT_TYPE,

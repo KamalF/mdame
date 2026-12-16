@@ -1423,6 +1423,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - `document.rs` checks the size of a file in one place, `read_at_most`, so the save and the revisions refuse a file that is too large before they read it, as the view did. The search takes the flat list of files from `tree::files`: it built the nested tree, then flattened it.
 - Six tests that repeated another one go. The refused paths of the editor become one matrix in `tests/routes.rs`, which also covers the two routes of the revisions. Without either of the two checks of `open_editable`, it fails.
 - `/raw` streams the file through `Body::from_stream` and `stream::try_unfold`, in place of `FileBody`, a body of hyper written by hand. The answer keeps its `Content-Length`, so hyper closes the connection when the file gets shorter. `futures-util` becomes a direct dependency: axum depends on it already.
+- The handlers that work on one file share `on_file`, which runs the work on a thread of the blocking pool and names the path in an error. The message of `n` for a name that is taken changes from "the file exists" to the text of the OS, "File exists".
 
 ## Next
 

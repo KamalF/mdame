@@ -397,21 +397,24 @@ function react() {
   batch = [];
   // Until the state check after a reconnection: it refetches everything.
   if (isHeld()) return;
-  if (events.some(({ type }) => type === "resync")) {
-    refresh();
-    return;
-  }
   for (const event of events) changes.apply(event, route().path);
   changesStatus.update(changes.paths);
-  if (events.some((event) => live.changesTree(event, sidebar.orderDependsOn))) refreshTree();
-  view.refreshImages(content);
+  // It refetches all that follows, but only an event tells where the open
+  // file moved.
+  const resync = events.some(({ type }) => type === "resync");
+  if (resync) {
+    refresh();
+  } else {
+    if (events.some((event) => live.changesTree(event, sidebar.orderDependsOn))) refreshTree();
+    view.refreshImages(content);
+  }
   // While the discard dialog of a Back is open, the address already names
   // the next page but the editor is still on screen.
   const open = editedPath() ?? route().path;
   if (open === null) return;
   const to = live.movedTo(events, open);
   if (to !== null) follow(open, to);
-  else if (events.some((event) => live.concerns(event, open))) refreshOpen(open);
+  else if (!resync && events.some((event) => live.concerns(event, open))) refreshOpen(open);
 }
 
 function go(url: string) {

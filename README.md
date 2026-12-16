@@ -170,7 +170,7 @@ the root of the folder, or in `.git/info/exclude`. Both use the syntax of
 An ignore file that is not a regular file, such as a link to `/dev/zero`, hides
 nothing. In one over 16 KiB, only the lines of the first 16 KiB count. mdame
 reads 1 MiB of ignore files at most in all, and those past that hide nothing.
-The terminal names the file in each case.
+The terminal names the file in each case: past 1 MiB, only the first one.
 
 For the keyboard shortcuts, press `?` or click the keyboard button in the status bar.
 To change the keys of the page, such as `e` to edit, add a `[keys]` table to

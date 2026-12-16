@@ -64,8 +64,6 @@ export interface Actions {
   lastSeen: () => string | undefined;
   /** The look of the editor, for the panes of the side-by-side layout. */
   look: Extension;
-  /** Whether the editor shows its notice of a change on disk. */
-  notice: () => boolean;
 }
 
 interface Shown {
@@ -85,7 +83,6 @@ interface Shown {
   detail: { el: HTMLElement; size: number } | null;
   /** The revision and the text, side by side, in place of the editor. */
   side: MergeView | null;
-  layoutButton: HTMLButtonElement;
 }
 
 let shown: Shown | null = null;
@@ -145,7 +142,6 @@ export function show(view: EditorView, path: string, actions: Actions): HTMLElem
     restore,
     detail: null,
     side: null,
-    layoutButton,
   };
   // The revision on screen, not the one that is loading.
   restore.addEventListener("click", () => {
@@ -202,12 +198,6 @@ export function textChanged(changes: ChangeSet) {
   shown?.side?.b.dispatch({ changes });
 }
 
-/** Shows the editor in place of the panes, for its new notice of a
- * change on disk. */
-export function showInline() {
-  if (shown?.side) layout(shown);
-}
-
 /** Shows the revision on screen and the text side by side, in place of
  * the editor, or takes them away. */
 function layout(current: Shown) {
@@ -215,12 +205,6 @@ function layout(current: Shown) {
   const top = old?.dom.scrollTop ?? 0;
   old?.destroy();
   current.side = null;
-  // The notice of a change on disk needs the editor, for its buttons. The
-  // stored choice stays.
-  if (sideBySide && current.actions.notice()) {
-    sideBySide = false;
-    current.layoutButton.setAttribute("aria-pressed", "false");
-  }
   const on = sideBySide && current.compared !== null;
   current.aside.parentElement?.classList.toggle("side-by-side", on);
   if (!on) {
@@ -234,7 +218,7 @@ function layout(current: Shown) {
     b: { doc: current.view.state.doc, extensions },
   });
   side.dom.classList.add("mdame-side");
-  current.aside.before(side.dom);
+  current.view.dom.after(side.dom);
   side.dom.scrollTop = top;
   current.side = side;
 }

@@ -2,7 +2,8 @@ import { api, type State } from "./api.ts";
 import { statusMenu } from "./dialogs.ts";
 import { chooseFont, currentFont, FONTS } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
-import { chooseOutline, layoutOutline, outlineOn } from "./outline.ts";
+import { layout } from "./layout.ts";
+import { chooseOutline, outlineOn } from "./outline.ts";
 import { chooseSpellcheck, spellcheckOn } from "./spellcheck.ts";
 import { chooseVim, vimOn } from "./vim.ts";
 import { load, store } from "./storage.ts";
@@ -102,13 +103,16 @@ export function themeButton(themes: readonly string[], readOnly: boolean): HTMLE
       ...WIDTHS.map((choice) =>
         item(capitalize(choice), choice === width, () => {
           chooseWidth(choice);
-          // From Full, the outline's margin keeps the article's width, so
-          // its observer sees no change.
-          layoutOutline();
+          // From Full, the margin of the outline keeps the width of the
+          // article, so the observer sees no change.
+          layout();
         }),
       ),
       heading("Show"),
-      item("Outline", outlineOn(), () => chooseOutline(!outlineOn())),
+      item("Outline", outlineOn(), () => {
+        chooseOutline(!outlineOn());
+        layout();
+      }),
       ...(readOnly
         ? []
         : [

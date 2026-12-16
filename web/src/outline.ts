@@ -1,7 +1,6 @@
 import { blockOf, type Block, type Mark } from "./changes.ts";
 import { isShown } from "./shown.ts";
 import { load, store } from "./storage.ts";
-import { layoutWide } from "./wide.ts";
 import { currentWidth } from "./width.ts";
 
 const KEY = "mdame:outline";
@@ -66,6 +65,7 @@ export function outlineOn(): boolean {
   return load<unknown>(KEY, true) !== false;
 }
 
+/** Shows or hides the outline: the caller then lays the article out. */
 export function chooseOutline(on: boolean) {
   store(KEY, on);
   render();
@@ -86,12 +86,10 @@ let target: { element: Element; scrollTop: number } | undefined;
  * hidden heading, as in a closed `<details>`. Read at each layout,
  * not at each scroll: a dense 1 MB file has 4,000 headings. */
 let tops: (number | null)[] = [];
-// Made at the first outline: the tests run with no DOM.
-let observer: ResizeObserver | undefined;
-let frame = 0;
 
-/** Shows the outline of `article`, which is in the view's pane, with a dot
- * on each section that has one of `marks`. */
+/** Builds the outline of `article`, which is in the view's pane, with a
+ * dot on each section that has one of `marks`. The caller then lays the
+ * article out. */
 export function showOutline(
   article: HTMLElement,
   marks: readonly Mark[] = [],
@@ -110,18 +108,9 @@ export function showOutline(
 function render() {
   wrapper?.remove();
   wrapper = undefined;
-  observer?.disconnect();
   // The editor may have taken the pane.
   const pane = shown?.article.parentElement;
-  if (!shown || !pane || !outlineOn() || shown.entries.length === 0) {
-    // Only here: in Full width, margins off would wrap the whole text
-    // again before `layoutOutline` sets them back.
-    if (shown) {
-      setMargins(shown.article);
-      layoutWide(shown.article);
-    }
-    return;
-  }
+  if (!shown || !pane || !outlineOn() || shown.entries.length === 0) return;
   const list = document.createElement("ul");
   highlighted = -1;
   links = shown.entries.map(({ element, level, line, dot }) => {
@@ -153,40 +142,35 @@ function render() {
   wrapper.className = "mdame-outline";
   wrapper.append(nav);
   pane.prepend(wrapper);
-  layoutOutline();
   // The browser keeps one listener, however many times it is added.
   pane.addEventListener("scroll", spy, { passive: true });
-  observer ??= new ResizeObserver(() => {
-    // A move of the column inside the callback would resize what it
-    // observes, in a loop.
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(layoutOutline);
-  });
-  // The pane for its width, the article for the width choice and the fonts.
-  observer.observe(pane);
-  observer.observe(shown.article);
 }
 
 /** Places the column and the outline, or hides the outline. */
-export function layoutOutline() {
-  if (!shown || !wrapper?.isConnected) return;
-  const pane = wrapper.parentElement!;
-  const { article } = shown;
+export function placeOutline(article: HTMLElement) {
+  if (!wrapper?.isConnected) {
+    setMargins(article);
+    return;
+  }
+  const pane = article.parentElement!;
   const full = currentWidth() === "full";
   // Full needs no width: the column takes what the outline leaves.
   const spot = place(pane.clientWidth, full ? 0 : columnWidth(article, pane), full);
   wrapper.hidden = spot === null;
   if (!spot) {
     setMargins(article);
-    layoutWide(article);
     return;
   }
   setMargins(article, spot.left, full ? ROOM : undefined);
   const nav = wrapper.firstElementChild as HTMLElement;
   nav.style.left = `${spot.left + spot.width + GAP}px`;
   nav.style.maxHeight = `${pane.clientHeight}px`;
-  // The column moved, and the outline holds the room at its right.
-  layoutWide(article);
+}
+
+/** Reads where each heading is, after the writes of the layout. */
+export function readTops() {
+  if (!shown || !wrapper?.isConnected || wrapper.hidden) return;
+  const pane = wrapper.parentElement!;
   const origin = pane.getBoundingClientRect().top - pane.scrollTop;
   tops = shown.entries.map(({ element }) =>
     isShown(element) ? element.getBoundingClientRect().top - origin : null,

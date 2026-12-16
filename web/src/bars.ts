@@ -27,20 +27,18 @@ interface Drawn {
   below: boolean;
 }
 
-/** The bars on screen. They sit in a layer of the article, and follow
- * their blocks through a `ResizeObserver`: text that wraps again, an image
- * that loads or a `<details>` that opens moves them. */
+/** The bars on screen. They sit in a layer of the article, and `layout`
+ * places them beside their blocks. */
 let drawn: Drawn[] = [];
 /** The kinds of bar that each block had in the last draw. idiomorph keeps
  * the elements of the blocks that stay, so a bar is new when its block had
  * no bar of its kind. */
 let last = new WeakMap<HTMLElement, Set<string>>();
-// Made at the first draw: the tests run with no DOM.
-let observer: ResizeObserver | undefined;
 
 /**
  * Draws in `article` the bars that show how `source` differs from `seen`,
- * and returns their marks. A bar that was not on screen before glows once.
+ * and returns their marks. The caller then lays the article out. A bar that
+ * was not on screen before glows once.
  */
 export function drawBars(
   article: HTMLElement,
@@ -66,28 +64,20 @@ export function drawBars(
     drawn.push({ bar, target, kind, below });
     layer.append(bar);
   }
-  if (drawn.length === 0) return { marks: found, blocks };
-  article.append(layer);
-  // Its first callback places the bars, before the next paint.
-  observer ??= new ResizeObserver(([entry]) => place(entry.target as HTMLElement));
-  observer.observe(article);
+  if (drawn.length > 0) article.append(layer);
   return { marks: found, blocks };
 }
 
 /** Removes the bars: before a morph, which would drop the layer or reuse
  * it as a block of the new content. */
 export function clearBars(article: HTMLElement) {
-  observer?.disconnect();
   article.querySelector(":scope > .mdame-bars")?.remove();
   drawn = [];
 }
 
-/** Places the bars again: a wide block moved. */
+/** Places each bar beside its block. */
 export function placeBars(article: HTMLElement) {
-  if (drawn.length > 0) place(article);
-}
-
-function place(article: HTMLElement) {
+  if (drawn.length === 0) return;
   const { top, left } = article.getBoundingClientRect();
   const padding = parseFloat(getComputedStyle(article).paddingLeft);
   // All the reads, then all the writes: a read after a write lays the page

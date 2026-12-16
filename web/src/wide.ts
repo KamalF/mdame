@@ -1,5 +1,3 @@
-import { placeBars } from "./bars.ts";
-
 /** Between a wide block and the edge of the pane: the article's padding. */
 const EDGE = 32;
 
@@ -22,8 +20,7 @@ export function room(pane: Span, article: Span, text: Span, outline: boolean): S
 
 /** Gives `article` the sizes that the CSS of the wide blocks reads. */
 export function layoutWide(article: HTMLElement) {
-  const pane = article.parentElement;
-  if (!pane || !article.isConnected) return;
+  const pane = article.parentElement!;
   const box = article.getBoundingClientRect();
   const style = getComputedStyle(article);
   const text = {
@@ -39,27 +36,7 @@ export function layoutWide(article: HTMLElement) {
     "--room-left": `${space.left}px`,
     "--room-right": `${space.right}px`,
   };
-  let moved = false;
   for (const [name, value] of Object.entries(sizes)) {
-    if (article.style.getPropertyValue(name) === value) continue;
-    article.style.setProperty(name, value);
-    moved = true;
+    if (article.style.getPropertyValue(name) !== value) article.style.setProperty(name, value);
   }
-  // A wide block moved, and its bar with it.
-  if (moved) placeBars(article);
-}
-
-let watched: HTMLElement | undefined;
-let observer: ResizeObserver | undefined;
-
-/** Lays out the wide blocks of `article` before the next paint, and
- * whenever it or its pane changes size. */
-export function watchWide(article: HTMLElement) {
-  observer ??= new ResizeObserver(() => {
-    if (watched) layoutWide(watched);
-  });
-  observer.disconnect();
-  watched = article;
-  observer.observe(article);
-  if (article.parentElement) observer.observe(article.parentElement);
 }

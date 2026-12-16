@@ -375,47 +375,6 @@ async fn save_gives_the_reason_why_the_history_folder_cannot_be_made() {
     assert_eq!(read(dir.path(), "a.md"), "old\n");
 }
 
-/// A leaked token must not rewrite `.git/config`, a `Makefile` or a snapshot.
-#[tokio::test]
-async fn save_refuses_what_the_editor_may_not_open() {
-    let dir = common::tempdir();
-    let files: [(&str, &[u8]); 4] = [
-        ("Makefile", b"all:\n"),
-        (".git/x.md", b"# A\n"),
-        (".mdame/history/a.md/1.md", b"# A\n"),
-        (".claude/settings.json", b"{}\n"),
-    ];
-    for (path, content) in files {
-        let state = common::workspace(dir.path(), &files);
-        let response = put(state, path, Some(&etag(content)), "new\n").await;
-
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(
-            fs::read(dir.path().join("ws").join(path)).unwrap(),
-            content,
-            "{path}"
-        );
-    }
-    // A name that the editor opens, linked to a file that it does not.
-    let state = common::workspace(dir.path(), &files);
-    symlink(".git/x.md", dir.path().join("ws/notes.md")).unwrap();
-    let response = put(state, "notes.md", Some(&etag(b"# A\n")), "new\n").await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read(dir.path(), ".git/x.md"), "# A\n");
-    let state = common::workspace(dir.path(), &files);
-    symlink(".claude/settings.json", dir.path().join("ws/plan.md")).unwrap();
-    let response = put(state, "plan.md", Some(&etag(b"{}\n")), "new\n").await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read(dir.path(), ".claude/settings.json"), "{}\n");
-    // A name that the editor does not open, linked to a file that it does.
-    let state = common::workspace(dir.path(), &files);
-    fs::write(dir.path().join("ws/a.md"), "# A\n").unwrap();
-    symlink("../a.md", dir.path().join("ws/.git/a.md")).unwrap();
-    let response = put(state, ".git/a.md", Some(&etag(b"# A\n")), "new\n").await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read(dir.path(), "a.md"), "# A\n");
-}
-
 #[tokio::test]
 async fn save_of_a_deleted_file_is_refused() {
     let dir = common::tempdir();

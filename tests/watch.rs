@@ -251,35 +251,6 @@ async fn delete_then_create_is_removed_and_created() {
 }
 
 #[tokio::test]
-async fn folder_deleted_then_created_is_removed_and_created() {
-    let mut watched = Watched::new(&[A, ("docs/child.md", b"")]);
-    fs::remove_dir_all(watched.path("docs")).unwrap();
-    fs::create_dir(watched.path("docs")).unwrap();
-    watched
-        .assert_next(per_os(
-            &[removed("docs"), created("docs")],
-            &[created("docs")],
-        ))
-        .await;
-}
-
-#[tokio::test]
-async fn folder_swapped_through_moves_is_removed_and_created() {
-    let mut watched = Watched::new(&[A, ("docs/a.md", b"")]);
-    let outside = common::tempdir();
-    fs::create_dir(outside.path().join("new")).unwrap();
-    fs::write(outside.path().join("new/b.md"), "").unwrap();
-    fs::rename(watched.path("docs"), outside.path().join("old")).unwrap();
-    fs::rename(outside.path().join("new"), watched.path("docs")).unwrap();
-    watched
-        .assert_next(per_os(
-            &[removed("docs"), created("docs"), created("docs/b.md")],
-            &[created("docs"), created("docs/b.md")],
-        ))
-        .await;
-}
-
-#[tokio::test]
 async fn renames_are_paired() {
     let mut watched = Watched::new(&[A, ("sub/b.md", b"")]);
     fs::rename(watched.path("a.md"), watched.path("c.md")).unwrap();
@@ -444,16 +415,17 @@ async fn a_folder_swapped_through_moves_stays_watched() {
     let mut watched = Watched::new(&[A, ("docs/a.md", b"")]);
     let outside = common::tempdir();
     fs::create_dir(outside.path().join("new")).unwrap();
+    fs::write(outside.path().join("new/b.md"), "").unwrap();
     fs::rename(watched.path("docs"), outside.path().join("old")).unwrap();
     fs::rename(outside.path().join("new"), watched.path("docs")).unwrap();
     watched
         .assert_next(per_os(
-            &[removed("docs"), created("docs")],
-            &[created("docs")],
+            &[removed("docs"), created("docs"), created("docs/b.md")],
+            &[created("docs"), created("docs/b.md")],
         ))
         .await;
-    fs::write(watched.path("docs/b.md"), "# B\n").unwrap();
-    watched.assert_next(&[created("docs/b.md")]).await;
+    fs::write(watched.path("docs/c.md"), "").unwrap();
+    watched.assert_next(&[created("docs/c.md")]).await;
 }
 
 #[tokio::test]

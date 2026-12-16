@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::mpsc;
@@ -112,6 +113,49 @@ async fn path_routes_stay_in_the_workspace() {
                     "{uri}"
                 );
             }
+        }
+    }
+}
+
+/// A leaked token must not rewrite `.git/config`, a `Makefile`, an agent's
+/// settings or a snapshot.
+#[tokio::test]
+async fn the_routes_of_the_editor_open_only_what_it_may_edit() {
+    let dir = common::tempdir();
+    let files: [(&str, &[u8]); 6] = [
+        ("a.md", b"# A\n"),
+        ("Makefile", b"all:\n"),
+        (".git/x.md", b"# X\n"),
+        (".Git/x.md", b"# X\n"),
+        (".mdame/history/a.md/1.md", b"# 0\n"),
+        (".claude/settings.json", b"{}\n"),
+    ];
+    let ws = dir.path().join("ws");
+    common::workspace(dir.path(), &files);
+    // A name that the editor opens, linked to a file that it does not, and
+    // the other way round.
+    symlink(".git/x.md", ws.join("notes.md")).unwrap();
+    symlink(".claude/settings.json", ws.join("plan.md")).unwrap();
+    symlink("../a.md", ws.join(".git/a.md")).unwrap();
+    let refused = files[1..].iter().map(|(path, _)| *path);
+    let paths: Vec<&str> = refused
+        .chain(["notes.md", "plan.md", ".git/a.md"])
+        .collect();
+    let save = json!({ "content": "# B\n" }).to_string();
+    let views = [(Method::GET, "/api/file?path={}"), (Method::GET, "/raw/{}")];
+    let of_the_editor = PATH_ROUTES
+        .into_iter()
+        .filter(|route| !views.contains(route));
+    for (method, route) in of_the_editor {
+        for path in &paths {
+            let content = fs::read(ws.join(path)).unwrap();
+            let headers = [HOST, JSON, ("if-match", &etag(&content))];
+            let (state, uri) = (workspace(dir.path()), route.replace("{}", path));
+            let response = send_body(state, method.clone(), &uri, &headers, &save).await;
+            let (status, body) = status_and_json(response).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+            assert_eq!(body["error"]["code"], "not_viewable", "{method} {uri}");
+            assert_eq!(fs::read(ws.join(path)).unwrap(), content, "{method} {uri}");
         }
     }
 }

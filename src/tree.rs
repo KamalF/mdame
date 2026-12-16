@@ -261,7 +261,10 @@ pub fn walk<T: Send>(root: &Path, keep: impl Fn(&Path, bool) -> Option<T> + Sync
         for entry in folder.read_dir().into_iter().flatten().flatten() {
             let path = entry.path();
             let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if is_git_or_mdame(&entry.file_name()) || rules.hide(&path, is_folder, &global) {
+            // From `/`, as in a container: no notes there, and 80,000 entries.
+            let of_kernel = path == Path::new("/proc") || path == Path::new("/sys");
+            let own = is_git_or_mdame(&entry.file_name());
+            if own || of_kernel || rules.hide(&path, is_folder, &global) {
                 continue;
             }
             if is_folder {

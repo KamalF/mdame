@@ -55,9 +55,10 @@ interface Open {
   /** The file is gone from disk: the text is in no file, so leaving asks
    * first. */
   gone: boolean;
-  /** A Restore put the text here, and its save has not landed: it is
-   * unsaved, also if it is `saved`, since the disk can hold another text. */
-  restored: boolean;
+  /** The last Restore, until its save lands: its text is unsaved, also if
+   * it is `saved`, since the disk can hold another text. An object, so that
+   * an answer asked for before this Restore does not end it. */
+  restored: { text: EditorView["state"]["doc"] } | null;
   modified: number;
   /** The file's own line break: CodeMirror's text uses `\n` only. */
   lineBreak: string;
@@ -251,7 +252,7 @@ export async function mount(
     id: source.id,
     saved: view.state.doc,
     gone: false,
-    restored: false,
+    restored: null,
     modified: source.modified,
     lineBreak: lineBreakOf(source.content),
     queue: serial(reportError),
@@ -429,7 +430,9 @@ export function openPath(): string | null {
 }
 
 export function isDirty(): boolean {
-  return open !== null && (open.gone || open.restored || !open.view.state.doc.eq(open.saved));
+  if (!open) return false;
+  const { doc } = open.view.state;
+  return open.gone || !doc.eq(open.saved) || (open.restored?.text.eq(doc) ?? false);
 }
 
 export function focus() {
@@ -480,6 +483,7 @@ export function ownsEscape(): boolean {
 function write(current: Open) {
   current.queue("save", async () => {
     const doc = current.view.state.doc;
+    const { restored } = current;
     try {
       const response = await send(
         "PUT",
@@ -492,7 +496,7 @@ function write(current: Open) {
       current.base = etagOf(response);
       current.saved = doc;
       current.gone = false;
-      current.restored = false;
+      if (current.restored === restored) current.restored = null;
       current.modified = saved.modified;
       current.error = null;
       current.pasteError = null;
@@ -514,7 +518,7 @@ function write(current: Open) {
  * and saves it: Ctrl+Z brings back the text from before, unsaved edits too. */
 function restore(current: Open, content: string) {
   replaceText(current, content);
-  current.restored = true;
+  current.restored = { text: current.view.state.doc };
   write(current);
 }
 
@@ -531,7 +535,7 @@ function check(current: Open) {
 
 /** `refused`: the server refused a save with 412 just before. */
 async function compare(current: Open, refused: boolean) {
-  const path = current.path;
+  const { path, restored } = current;
   let disk: Source | null = null;
   try {
     disk = await fetchSource(path);
@@ -550,7 +554,7 @@ async function compare(current: Open, refused: boolean) {
   if (disk && reaction === "reload") reload(current, disk);
   setNotice(current, reaction === "notice" ? diskNotice(current, disk) : null);
   if (reaction === "ignore") {
-    current.restored = false;
+    if (current.restored === restored) current.restored = null;
     // The same text came back on disk, by a rename for example: no notice,
     // but the save did not happen.
     if (refused && isDirty()) {
@@ -576,7 +580,7 @@ function reload(current: Open, disk: Source) {
   replaceText(current, disk.content);
   current.base = disk.version;
   current.saved = current.view.state.doc;
-  current.restored = false;
+  current.restored = null;
   current.modified = disk.modified;
   report();
 }

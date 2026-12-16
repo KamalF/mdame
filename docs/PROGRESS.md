@@ -1464,6 +1464,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, rounds 4 and 5: a walk that cannot read the root, such as for a lack of file descriptors, watches no new folder. The cleanup had removed two rules for the next walk that works, with their tests: after lost events, it watches every folder again, and the tabs get a `resync`. Both are back, as one state, `lost`.
 - Review, round 4: a match of the search in the file that the editor shows opened the view at the place of the editor, not at the match. This came with item 8. The check `search-from-editor` failed before the fix.
 - Review, round 5: from `/`, as in a container, mdame walked and watched `/proc` and `/sys`, since the check of the disk of each ignore file had kept them out. The walk now skips both.
+- Review, round 6: if the first walk could not read the root, no folder had a watch, and the live updates stayed off until a restart. The root now gets its watch before the first walk. `start` also opens the folder for the `id` of the files, and no longer goes on without it.
 
 ## Next
 

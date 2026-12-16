@@ -69,16 +69,22 @@ pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<()
         let _ = batches.send(batch);
     };
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, _>(config(), handler, NoCache)?;
+    // Before the first walk: if that walk cannot read the root, a later
+    // change in it walks again.
+    let mut watched = HashSet::from([root.to_owned()]);
     if watches_whole_trees() {
         debouncer.watch(root, RecursiveMode::Recursive)?;
+    } else {
+        watch_folders(&mut debouncer, &HashSet::new(), &mut watched, false);
     }
     let folders = Folders {
         root: root.to_owned(),
-        watched: HashSet::new(),
+        watched,
         lost: false,
     };
+    let dir = Dir::open_ambient_dir(root, ambient_authority())?;
     // Walking the workspace blocks: not on a thread of tokio.
-    std::thread::spawn(move || forward(&received, debouncer, folders, &sender));
+    std::thread::spawn(move || forward(&received, debouncer, folders, &dir, &sender));
     Ok(())
 }
 
@@ -105,13 +111,13 @@ fn forward(
     received: &mpsc::Receiver<DebounceEventResult>,
     mut debouncer: Debounced,
     mut folders: Folders,
+    dir: &Dir,
     sender: &broadcast::Sender<Event>,
 ) {
     // Here, not in `start`: watching 15,000 folders takes 0.3 s.
     folders.update(&mut debouncer, &[]);
     // A tab may have connected during the first walk, and missed changes.
     let _ = sender.send(Event::Resync);
-    let dir = Dir::open_ambient_dir(&folders.root, ambient_authority()).ok();
     let mut renamed = Vec::new();
     for first in received {
         // A walk of a large workspace is slow: one walk serves every batch
@@ -134,7 +140,7 @@ fn forward(
         }
         for mut event in events {
             if let Event::Created { path, id } = &mut event {
-                *id = dir.as_ref().and_then(|dir| file_id(dir, path));
+                *id = file_id(dir, path);
             }
             // An error only means that no tab is connected.
             let _ = sender.send(event);
@@ -208,9 +214,6 @@ impl Folders {
             .collect();
         self.watched
             .retain(|folder| !folder.ancestors().any(|path| gone.contains(path)));
-        // At the start, the resync after the first walk covers what was
-        // written before the watches.
-        let start = self.watched.is_empty();
         let before = self.watched.clone();
         let mut found = Vec::new();
         // A folder may have changed between the walk and its watch: a
@@ -240,7 +243,7 @@ impl Folders {
             }
             for (path, is_folder) in walked {
                 let parent = path.parent().filter(|parent| folders.contains(*parent));
-                if !start && parent.is_some_and(|parent| !before.contains(parent)) {
+                if parent.is_some_and(|parent| !before.contains(parent)) {
                     found.push(path.clone());
                 }
                 if is_folder {
@@ -698,6 +701,50 @@ mod tests {
             }
         }
         panic!("no event for {}", path.display());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn live_updates_start_once_the_root_can_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::workspace::tempdir();
+        let root = tmp.path().canonicalize().unwrap();
+        let chmod = |mode| {
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let (sender, mut events) = broadcast::channel(EVENT_CAPACITY);
+        let mut next = || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match events.try_recv() {
+                    Ok(event) => return event,
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("no event: {error}"),
+                }
+            }
+        };
+        // The first walk waits, then cannot read the root.
+        let walking = tree::WALKING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        start(&root, sender).unwrap();
+        chmod(0o300);
+        drop(walking);
+        assert_eq!(next(), Event::Resync);
+        chmod(0o700);
+
+        // Only the root has a watch. The new folder makes mdame walk again.
+        std::fs::create_dir(root.join("new")).unwrap();
+        assert_eq!(next(), Event::Resync);
+        std::fs::write(root.join("docs/a.md"), "").unwrap();
+        let Event::Created { path, id } = next() else {
+            panic!("no event for a file in a folder");
+        };
+        assert_eq!(path, "docs/a.md");
+        assert!(id.is_some());
     }
 
     #[test]

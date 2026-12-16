@@ -740,6 +740,10 @@ export function setupLayout({ frame, nav, handle, backdrop, button }: LayoutElem
   handle.tabIndex = 0;
   setWidth(Number(load("mdame:sidebar-width", DEFAULT_WIDTH)) || DEFAULT_WIDTH);
 
+  // The browser must not start a drag of its own: of the link of the row
+  // beside the handle, which would then drop into the editor.
+  handle.addEventListener("mousedown", (event) => event.preventDefault());
+
   handle.addEventListener("pointerdown", (event) => {
     // Capture keeps the moves coming while the pointer is over the content.
     handle.setPointerCapture(event.pointerId);

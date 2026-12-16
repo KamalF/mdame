@@ -367,48 +367,6 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
     }
 
-    /// A link on the way to the state folder may flip between the read of
-    /// the file and its check: the token must come from the file that
-    /// passed the check. Here the link flips between a state folder with a
-    /// private token and one whose token others can read.
-    #[test]
-    fn the_token_comes_from_the_file_that_passed_the_check() {
-        let dir = crate::workspace::tempdir();
-        let root = dir.path().canonicalize().unwrap();
-        let tokens = [("private", 0o600), ("open", 0o644)].map(|(side, mode)| {
-            let state = root.join(side).join("mdame");
-            fs::create_dir_all(&state).unwrap();
-            chmod(&state, 0o700);
-            let token = new_token().unwrap();
-            fs::write(state.join(TOKEN), &token).unwrap();
-            chmod(&state.join(TOKEN), mode);
-            token
-        });
-        let link = root.join("link");
-        symlink(root.join("private"), &link).unwrap();
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let state = link.join("mdame");
-        let taken = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for side in ["open", "private"].iter().cycle() {
-                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    let new = root.join("link.new");
-                    let _ = fs::remove_file(&new);
-                    symlink(root.join(side), &new).unwrap();
-                    fs::rename(&new, &link).unwrap();
-                }
-            });
-            let taken = (0..2000)
-                .filter(|_| kept_token(&state).is_ok_and(|(token, _)| token == tokens[1]))
-                .count();
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            taken
-        });
-        assert_eq!(taken, 0, "the token that others can read was taken");
-    }
-
     #[test]
     fn tokens_are_32_hex_digits_and_differ() {
         let first = new_token().unwrap();

@@ -249,7 +249,10 @@ function closeEditor() {
 }
 
 async function mayLeaveEditor(): Promise<boolean> {
-  return !editor?.isDirty() || (await confirmDiscard());
+  if (!editor?.isDirty() || (await confirmDiscard())) return true;
+  // After `:q`, the field of the Vim command had the focus, and is gone.
+  editor.focus();
+  return false;
 }
 
 /** Set when `e` opened the editor over the view of the same file: closing

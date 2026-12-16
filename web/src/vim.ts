@@ -37,16 +37,28 @@ export function onVimFailure(report: (reason: string) => void) {
   failed = report;
 }
 
+/** A command that refuses a file name: in Vim, `:w other.md` writes
+ * another file, and must not write over the open one here. Vim mode shows
+ * the message of the error. */
+function onOpenFile(run: () => void) {
+  return (_editor: unknown, { argString = "" }: { argString?: string }) => {
+    if (!["", "!"].includes(argString.trim())) {
+      throw new Error("Type the command with no file name: it acts on the open file.");
+    }
+    run();
+  };
+}
+
 /** The code of vim mode loads at its first use: most users never turn it
  * on. */
 function loadVim(): Promise<Extension> {
   loading ??= import("@replit/codemirror-vim").then(
     ({ vim, Vim, getCM }) => {
       editorOf = getCM;
-      Vim.defineEx("write", "w", () => commands?.save());
-      Vim.defineEx("quit", "q", () => commands?.close());
-      Vim.defineEx("wq", "wq", () => commands?.saveAndClose());
-      Vim.defineEx("xit", "x", () => commands?.saveAndClose());
+      Vim.defineEx("write", "w", onOpenFile(() => commands?.save()));
+      Vim.defineEx("quit", "q", onOpenFile(() => commands?.close()));
+      Vim.defineEx("wq", "wq", onOpenFile(() => commands?.saveAndClose()));
+      Vim.defineEx("xit", "x", onOpenFile(() => commands?.saveAndClose()));
       loaded = vim({ status: true });
       return loaded;
     },

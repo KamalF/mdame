@@ -456,6 +456,10 @@ export function isDirty(): boolean {
   return open !== null && (open.gone || !open.view.state.doc.eq(open.saved));
 }
 
+export function focus() {
+  open?.view.focus();
+}
+
 /** Ctrl+S and the Save button. With no edit, nothing is written: a save
  * writes one line break on each line, so it would rewrite a file with
  * mixed line breaks. */

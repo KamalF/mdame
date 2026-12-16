@@ -41,7 +41,7 @@ async fn create_of_an_existing_file_is_refused() {
     let (status, error) = create(workspace(dir.path()), "a.md").await;
 
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(error["error"]["message"], "a.md: the file exists");
+    assert_eq!(error["error"]["message"], "a.md: File exists");
     assert_eq!(fs::read(dir.path().join("ws/a.md")).unwrap(), b"old\n");
 }
 

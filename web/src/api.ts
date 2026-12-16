@@ -51,7 +51,7 @@ export function isBusy(error: unknown): boolean {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** What `ask` gives. While mdame is busy, asks again after a pause that
- * grows. */
+ * grows. If its signal aborts meanwhile, the next `ask` fails at once. */
 export async function whileBusy<T>(ask: () => Promise<T>, pause = sleep): Promise<T> {
   for (let failures = 0; ; failures++) {
     try {
@@ -63,36 +63,22 @@ export async function whileBusy<T>(ask: () => Promise<T>, pause = sleep): Promis
   }
 }
 
-/** Requests of which only the newest counts, such as the view of the file
- * on screen. Each one aborts the one before: its connection closes, so it
- * leaves the queue of mdame and keeps no place there. */
+/** Work of which only the newest counts, such as the request of the file
+ * on screen. `next` gives the signal of new work, and aborts the one
+ * before: a request with that signal closes its connection, so it leaves
+ * the queue of mdame. The older work looks at `aborted` after each wait,
+ * and stops. */
 export class Latest {
-  private inFlight: AbortController | null = null;
+  #controller = new AbortController();
 
-  /** What `ask` gives, as `whileBusy` does, or null once a newer request
-   * or `abort` replaced it. */
-  async ask<T>(ask: (signal: AbortSignal) => Promise<T>, pause = sleep): Promise<T | null> {
+  next(): AbortSignal {
     this.abort();
-    const controller = new AbortController();
-    this.inFlight = controller;
-    const { signal } = controller;
-    try {
-      const answer = await whileBusy(() => {
-        signal.throwIfAborted();
-        return ask(signal);
-      }, pause);
-      return signal.aborted ? null : answer;
-    } catch (error) {
-      if (signal.aborted) return null;
-      throw error;
-    } finally {
-      if (this.inFlight === controller) this.inFlight = null;
-    }
+    this.#controller = new AbortController();
+    return this.#controller.signal;
   }
 
   abort() {
-    this.inFlight?.abort();
-    this.inFlight = null;
+    this.#controller.abort();
   }
 }
 

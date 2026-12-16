@@ -38,6 +38,12 @@ test("a text without its line breaks counts for each line of its element", () =>
   expect(selectedLines([3, text("Run "), 3, span, 4, text(" then\nstop"), 5])).toEqual({ start: 3, end: 4 });
 });
 
+test("a footnote at the end of the article can be on a line above", () => {
+  // The title on line 1, text on line 9, and the text of a note on line 5.
+  expect(selectedLines([1, text("Title"), 1, 9, selected("Third"), 9, 5, selected("Note"), 5])).toEqual({ start: 9, end: 9 });
+  expect(selectedLines([1, selected("Title"), 1, 9, selected("Third"), 9, 5, selected("Note"), 5])).toEqual({ start: 1, end: 9 });
+});
+
 test("where the text lost a line break, the selection ends lower", () => {
   // A raw tag on lines 1 and 2, then text on lines 2 and 3.
   expect(selectedLines([1, text("a tag b\n"), selected("c"), 3])).toEqual({ start: 2, end: 3 });

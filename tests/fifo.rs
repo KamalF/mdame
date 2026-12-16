@@ -11,16 +11,20 @@ use std::thread;
 use std::time::Duration;
 
 use mdame::document;
+use mdame::tree;
 use mdame::workspace::Workspace;
 
 const TEXT: &str = "# A\n";
 
 const ROUNDS: usize = 2000;
 
-/// Runs `open` `ROUNDS` times on a workspace that holds `a.md`, while
+/// Each round of the walk starts threads, and costs more.
+const WALKS: usize = 200;
+
+/// Runs `open` `rounds` times on a workspace that holds `a.md`, while
 /// another thread swaps the file at `path` for a FIFO and back, as fast as
 /// it can. Fails if the rounds take over 5 s: a thread waits on the FIFO.
-fn race(path: &str, open: impl Fn(&Workspace) + Send + 'static) {
+fn race(path: &str, rounds: usize, open: impl Fn(&Workspace) + Send + 'static) {
     let dir = common::tempdir();
     let root = dir.path().join("ws");
     let swapped = root.join(path);
@@ -49,7 +53,7 @@ fn race(path: &str, open: impl Fn(&Workspace) + Send + 'static) {
     let (done, ended) = mpsc::channel();
     // Not joined: a thread that waits on the FIFO never ends.
     thread::spawn(move || {
-        for _ in 0..ROUNDS {
+        for _ in 0..rounds {
             open(&workspace);
         }
         let _ = done.send(());
@@ -62,7 +66,7 @@ fn race(path: &str, open: impl Fn(&Workspace) + Send + 'static) {
 
 #[test]
 fn the_view_never_waits_on_a_fifo() {
-    race("a.md", |workspace| {
+    race("a.md", ROUNDS, |workspace| {
         let _ = document::view(&workspace.dir, "a.md");
     });
 }
@@ -72,7 +76,7 @@ fn the_view_never_waits_on_a_fifo() {
 #[test]
 fn the_save_never_waits_on_a_fifo() {
     let version = document::version(TEXT.as_bytes());
-    race("a.md", move |workspace| {
+    race("a.md", ROUNDS, move |workspace| {
         // The same text: the save writes nothing, and makes no snapshot.
         let history = || Err(io::Error::other("no snapshot"));
         let _ = document::save(&workspace.dir, history, 20, "a.md", TEXT, &version);
@@ -81,7 +85,16 @@ fn the_save_never_waits_on_a_fifo() {
 
 #[test]
 fn a_revision_never_waits_on_a_fifo() {
-    race(".mdame/history/a.md/1000.md", |workspace| {
+    race(".mdame/history/a.md/1000.md", ROUNDS, |workspace| {
         let _ = document::revision(&workspace.dir, "a.md", "1000.md");
+    });
+}
+
+/// The walk holds the lock that each walk takes: one that waits would stop
+/// the tree and the live updates.
+#[test]
+fn the_walk_never_waits_on_a_fifo() {
+    race(".gitignore", WALKS, |workspace| {
+        tree::build(workspace);
     });
 }

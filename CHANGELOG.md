@@ -26,8 +26,10 @@
 
 - `e` opens the editor at the place of the view, and Esc shows the view at the
   place of the editor.
-- When a bad ignore file at or above the folder empties the tree, the page
-  names that file and says why.
+- A bad ignore file no longer hides its folder or empties the tree. A
+  `.gitignore` or `.ignore` that is not a regular file hides nothing, and in
+  one over 16 KiB, the lines of the first 16 KiB count. The terminal names the
+  file.
 - `mdame --help` names the default port and address.
 - When mdame restarts on the folder of a tab with another version, with or
   without `--read-only`, or with other keys, the tab reloads.
@@ -36,6 +38,7 @@
 
 - On macOS, when another program renames the open file, the tab and the editor
   follow it. The editor keeps your unsaved edits and the undo history.
+- The `info/exclude` of a git submodule now applies.
 - The content of a closed `<details>` no longer moves the editor's preview,
   the highlight of the outline or the change bars, as if the block were open.
 - In a short window, the shortcut help opens at its top, not at its end.
@@ -80,7 +83,8 @@
   that it sends, or the answers to its pings that it does not read. The page
   sends no message, so a message over 4 KiB closes the connection.
 - A FIFO put in place of a file after mdame checked it no longer blocks the
-  view, a save, the search or the revisions: mdame refuses it at once.
+  view, a save, the search or the revisions, nor, for an ignore file, the tree
+  and the live updates: mdame refuses it at once.
 - On Linux, live updates no longer follow a link that replaced a folder: a
   link to a mount that does not answer cannot block them. This covers only
   the folder that became the link, not the folders below it: mdame still

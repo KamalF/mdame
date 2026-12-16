@@ -14,8 +14,6 @@ export interface TreeNode {
   family?: string;
   modified: number;
   children?: TreeNode[];
-  /** On the root only: why a bad ignore file emptied the tree. */
-  refused?: string;
 }
 
 export interface Part {
@@ -259,15 +257,6 @@ export function refreshTree(): Promise<number | null> {
   return refetch();
 }
 
-/** From the root of the last tree. */
-let refused: string | undefined;
-
-/** Why the tree is empty, if a bad ignore file at or above the root
- * emptied it. */
-export function refusal(): string | undefined {
-  return refused;
-}
-
 /** `/api/tree` as text: a refetch compares it with the last one before it
  * parses it. */
 async function treeText(signal?: AbortSignal) {
@@ -321,7 +310,6 @@ export async function mount(
   // Until this tree comes, no event asks for one.
   let fetchedText = await whileBusy(treeText);
   let fetched: TreeNode = JSON.parse(fetchedText);
-  refused = fetched.refused;
   // The page can show another file while the tree loads.
   current = latest;
   for (const folder of ancestors(current ?? "")) open.add(folder);
@@ -613,7 +601,6 @@ export async function mount(
     if (text === fetchedText) return allFiles.length;
     fetchedText = text;
     fetched = JSON.parse(text);
-    refused = fetched.refused;
     allFiles = files(fetched);
     tree = sortTree(fetched, order);
     // The arrow-key choice and the keyboard focus follow their file, which

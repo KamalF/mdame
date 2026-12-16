@@ -417,7 +417,7 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Tree>, ApiError> {
+async fn tree(State(app): State<Arc<AppState>>) -> Result<Json<tree::Node>, ApiError> {
     let tree = WALKS.run(move || tree::build(&app.workspace)).await?;
     Ok(Json(tree))
 }

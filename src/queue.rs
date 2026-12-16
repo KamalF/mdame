@@ -46,8 +46,8 @@ pub static RENDERS: Queue = Queue::new(
 /// two browsers.
 const PLACES: usize = 16;
 
-/// Work that never ends, such as a walk blocked by a FIFO that the walker
-/// opens, must not hold the waiting requests for good.
+/// Work that never ends, such as a walk of a mount that does not answer,
+/// must not hold the waiting requests for good.
 const WAIT: Duration = Duration::from_secs(10);
 
 pub struct Queue {
@@ -127,7 +127,7 @@ mod tests {
         for _ in 0..8 {
             let (root, walked) = (root.path().to_owned(), walked.clone());
             let request = WALKS.run(move || {
-                tree::walk(&root, |_| Some(())).unwrap();
+                tree::walk(&root, |_, _| Some(()));
                 walked.fetch_add(1, Ordering::SeqCst);
             });
             let left = tokio::time::timeout(Duration::from_millis(20), request).await;
@@ -138,9 +138,8 @@ mod tests {
         // A later request walks after any walk that still waits.
         let root = root.path().to_owned();
         WALKS
-            .run(move || tree::walk(&root, |_| Some(())))
+            .run(move || tree::walk(&root, |_, _| Some(())))
             .await
-            .unwrap()
             .unwrap();
         assert_eq!(walked.load(Ordering::SeqCst), 0);
     }

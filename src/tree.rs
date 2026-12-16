@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
-use std::io::BufRead;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use cap_std::fs::Dir;
-use ignore::{DirEntry, WalkBuilder, WalkState};
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use rustix::fs::OFlags;
 use serde::Serialize;
 
 use crate::document::modified_secs;
@@ -33,42 +35,23 @@ pub struct Node {
     pub children: Vec<Node>,
 }
 
-/// The root node, with the fields of the root only.
-#[derive(Debug, Serialize)]
-pub struct Tree {
-    #[serde(flatten)]
-    pub root: Node,
-    /// Why the walk refused the whole folder, as the terminal says it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
-}
-
 /// The viewable files of the workspace, by folder. Folders with no viewable
 /// file are left out.
-pub fn build(workspace: &Workspace) -> Tree {
+pub fn build(workspace: &Workspace) -> Node {
     let root = &workspace.root;
     let hidden_root = is_hidden(root);
-    let walked = walk(root, |entry| {
+    let found = walk(root, |path, _| {
         // Paths that are not UTF-8 could not be asked for again by the page.
-        let relative = entry.path().strip_prefix(root).ok()?.to_str()?;
-        Some((
-            relative.to_owned(),
-            viewable_file(&workspace.dir, hidden_root, relative)?,
-        ))
+        let relative = path.to_str()?;
+        let file = viewable_file(&workspace.dir, hidden_root, relative)?;
+        Some((relative.to_owned(), file))
     });
-    let (found, refused) = match walked {
-        Ok(found) => (found, None),
-        Err(why) => (Vec::new(), Some(why)),
-    };
     let mut top = Folder::default();
     for (relative, file) in found {
         let parts: Vec<&str> = relative.split('/').collect();
         top.insert(&parts, file);
     }
-    Tree {
-        root: top.into_node(String::new(), String::new()),
-        refused,
-    }
+    top.into_node(String::new(), String::new())
 }
 
 /// On 15,000 folders, 4 threads walk in 0.19 s, and 12 in 0.12 s. But each
@@ -80,442 +63,252 @@ const WALK_THREADS: usize = 4;
 /// turn in `queue::WALKS`, with no thread.
 pub(crate) static WALKING: Mutex<()> = Mutex::new(());
 
-/// The files that the walker reads in each folder, for its ignore rules.
-/// It also reads git's `info/exclude`: see `check_git_exclude`.
-const IGNORE_FILES: [&str; 2] = [".gitignore", ".ignore"];
-
-/// Crafted patterns cost memory as the square of their number when the
-/// walker matches a name against them: 32 KiB of `?N` lines asked for 8 GB.
-/// The largest real ones, in Chromium and Firefox, hold 10 KB.
+/// Crafted patterns cost memory as the square of their number when a name
+/// is matched against them: 32 KiB of `?N` lines asked for 8 GB. The
+/// largest real files, in Chromium and Firefox, hold 10 KB.
 const MAX_IGNORE_FILE: u64 = 16 * 1024;
 
-/// The ignore files that one walk reads, in bytes. The walker builds the
-/// globs of up to `WALK_THREADS` files at once, at about 700 times their
-/// size for crafted patterns, and keeps those of each folder above the one
-/// that it reads.
+/// The ignore files that one walk reads, in bytes. The walk builds the globs
+/// of up to `WALK_THREADS` files at once, at about 700 times their size for
+/// crafted patterns, and keeps those of each folder above the one that it
+/// reads.
 const MAX_IGNORE_BYTES: u64 = 1024 * 1024;
 
-/// The ignore file of `folder` that the walker must not read, and why, if
-/// any. Through links, each must be a regular file of 16 KiB at most, and
-/// its path must not enter a pseudo file system of the kernel. Otherwise
-/// the walker could read without end: a FIFO blocks, `/dev/zero` never
-/// ends, and `/proc/self/pagemap` says 0 bytes but holds gigabytes. A
-/// cloned repository can hold a link to any of them. `read` adds up the
-/// bytes that the walk reads, up to `MAX_IGNORE_BYTES`.
-fn bad_ignore_file(
-    folder: &Path,
-    read: &AtomicU64,
-    devices: &Devices,
-) -> Option<(PathBuf, &'static str)> {
-    let base = match Base::open(folder, devices) {
-        Ok(base) => base,
-        Err(error) if missing(&error) => return None,
-        Err(_) => return Some((folder.to_owned(), UNCHECKED)),
-    };
-    let size = IGNORE_FILES
-        .iter()
-        .map(|name| check(&base, Path::new(name)))
-        .chain(std::iter::once_with(|| check_git_exclude(&base)))
-        .sum::<Result<u64, _>>();
-    let size = match size {
-        Ok(size) => size,
-        Err(bad) => return Some(bad),
-    };
-    let past_budget = size > 0 && read.fetch_add(size, Ordering::Relaxed) + size > MAX_IGNORE_BYTES;
-    past_budget.then(|| {
-        let why = "has ignore files past the 1 MiB that one walk reads";
-        (folder.to_owned(), why)
-    })
+/// The ignore rules of a folder, and those of the folders above it. mdame
+/// reads the files itself, and gives their lines to the `ignore` crate: the
+/// walker of the crate would wait for ever on a FIFO, and read `/dev/zero`
+/// without end. A cloned repository can hold a link to either.
+struct Rules {
+    above: Option<Arc<Rules>>,
+    ignore: Gitignore,
+    gitignore: Gitignore,
+    /// From git's `info/exclude`.
+    exclude: Gitignore,
+    /// Git's rules of the folders above do not count from here down.
+    is_repository: bool,
 }
 
-/// Whether `error` stops the walker too, so that the file counts as
-/// missing. Another error, such as a lack of file descriptors, may be gone
-/// when the walker opens the file: the check then refuses it.
-fn missing(error: &std::io::Error) -> bool {
-    use std::io::ErrorKind;
-    let looped = error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error());
-    looped
-        || matches!(
-            error.kind(),
-            ErrorKind::NotFound
-                | ErrorKind::NotADirectory
-                | ErrorKind::PermissionDenied
-                | ErrorKind::InvalidFilename
-                // A NUL in a path, which the walker's open refuses too.
-                | ErrorKind::InvalidInput
-        )
-}
-
-const UNCHECKED: &str = "could not be checked, for example for lack of file descriptors";
-
-/// The size of `path`, from `base`, 0 if it is missing.
-fn check(base: &Base, path: &Path) -> Result<u64, (PathBuf, &'static str)> {
-    find(base, path)
-        .and_then(|file| file.map_or(Ok(0), |file| judge(&file)))
-        .map_err(|why| (base.path.join(path), why))
-}
-
-fn judge(file: &Found) -> Result<u64, &'static str> {
-    if !file.regular {
-        Err("is not a regular file")
-    } else if file.len > MAX_IGNORE_FILE {
-        Err("is over 16 KiB")
-    } else {
-        Ok(file.len)
+impl Rules {
+    /// The first rule that matches decides: those of `.ignore`, then of
+    /// `.gitignore`, then of `info/exclude`, each from the closest folder up.
+    fn hide(&self, path: &Path, is_folder: bool, global: &Gitignore) -> bool {
+        let folders = || std::iter::successors(Some(self), |rules| rules.above.as_deref());
+        let repository = folders().position(|rules| rules.is_repository);
+        let of_git = repository.map_or(usize::MAX, |above| above + 1);
+        folders()
+            .map(|rules| &rules.ignore)
+            .chain(folders().take(of_git).map(|rules| &rules.gitignore))
+            .chain(folders().take(of_git).map(|rules| &rules.exclude))
+            .chain([global])
+            .map(|rules| rules.matched(path, is_folder))
+            .find(|found| !found.is_none())
+            .is_some_and(|found| found.is_ignore())
     }
 }
 
-/// What `check` needs to know of a file, through links.
-struct Found {
-    regular: bool,
-    len: u64,
+/// Reads the ignore files of one walk.
+struct Reader {
+    in_repo: bool,
+    /// The bytes read so far, up to `MAX_IGNORE_BYTES`.
+    read: AtomicU64,
 }
 
-/// The folder that `find` starts from, opened once for all the files that
-/// it checks there.
-struct Base<'a> {
-    path: &'a Path,
-    devices: &'a Devices,
-    #[cfg(target_os = "linux")]
-    fd: rustix::fd::OwnedFd,
-    #[cfg(target_os = "linux")]
-    on_kernel_file_system: bool,
-}
-
-impl<'a> Base<'a> {
-    #[cfg(target_os = "linux")]
-    fn open(path: &'a Path, devices: &'a Devices) -> std::io::Result<Base<'a>> {
-        use rustix::fs::{CWD, Mode, OFlags, fstat, openat};
-        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let fd = openat(CWD, path, flags, Mode::empty())?;
-        let device = fstat(&fd)?.st_dev;
-        Ok(Base {
-            path,
-            devices,
-            on_kernel_file_system: devices.of_kernel(device, &fd),
-            fd,
-        })
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn open(path: &'a Path, devices: &'a Devices) -> std::io::Result<Base<'a>> {
-        Ok(Base { path, devices })
-    }
-}
-
-/// The verdicts of `on_kernel_file_system` for the devices that one walk
-/// meets: `fstatfs` costs a round trip to the server on NFS. A file system
-/// mounted elsewhere, or a file mounted on its own, has its own device.
-#[derive(Default)]
-struct Devices(#[cfg(target_os = "linux")] Mutex<Vec<(u64, bool)>>);
-
-#[cfg(target_os = "linux")]
-impl Devices {
-    fn known(&self, device: u64) -> Option<bool> {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known
-            .iter()
-            .find(|&&(seen, _)| seen == device)
-            .map(|&(_, kernel)| kernel)
-    }
-
-    /// `file` is on `device`.
-    fn of_kernel(&self, device: u64, file: &rustix::fd::OwnedFd) -> bool {
-        self.known(device).unwrap_or_else(|| {
-            let kernel = on_kernel_file_system(file);
-            let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            known.push((device, kernel));
-            kernel
-        })
-    }
-}
-
-/// procfs, sysfs, tracefs or debugfs, whose files can say 0 bytes and hold
-/// gigabytes, or block. By the type of the file system, not the path: a
-/// container may mount the host's procfs at `/run/host/proc`. Before Linux
-/// 3.12, `fstatfs` refuses an `O_PATH` descriptor: its path in procfs
-/// serves then. If neither works, the file system counts as the kernel's.
-#[cfg(target_os = "linux")]
-fn on_kernel_file_system(file: &rustix::fd::OwnedFd) -> bool {
-    use rustix::fd::AsRawFd;
-    use rustix::fs::{FsWord, PROC_SUPER_MAGIC, fstatfs, statfs};
-    const SYSFS: FsWord = 0x6265_6572;
-    const TRACEFS: FsWord = 0x7472_6163;
-    const DEBUGFS: FsWord = 0x6462_6720;
-    fstatfs(file)
-        .or_else(|_| statfs(format!("/proc/self/fd/{}", file.as_raw_fd()).as_str()))
-        .map_or(true, |fs| {
-            [PROC_SUPER_MAGIC, SYSFS, TRACEFS, DEBUGFS].contains(&(fs.f_type as FsWord))
-        })
-}
-
-/// `None` if `path`, from `base`, is missing. Follows the path one name at
-/// a time, and each link by hand, as the kernel would, and refuses it as
-/// soon as it enters a file system of the kernel, even where the next name
-/// is missing. In procfs, `/proc/self/fd/<n>` names a folder of the process
-/// that opens it, if any, so the walker could open another file than the
-/// one checked, or one that is missing now. Elsewhere, the files of a
-/// cloned repository stay as they are, and the walker opens the same file.
-#[cfg(target_os = "linux")]
-fn find(base: &Base, path: &Path) -> Result<Option<Found>, &'static str> {
-    use rustix::fd::{AsFd, OwnedFd};
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, readlinkat, statat};
-    use std::borrow::Cow;
-    use std::ffi::{OsStr, OsString};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Component;
-    const REFUSED: &str = "leads into a file system of the kernel, such as procfs";
-    // More than a real path needs. Each name costs a system call or more,
-    // some 40 times what the kernel's own resolution costs on a local disk,
-    // and a crafted link can name itself through thousands of names.
-    const MAX_NAMES: usize = 256;
-    const TOO_MANY: &str = "takes more than 256 names to reach, links included";
-    let gone = |error: rustix::io::Errno| match missing(&error.into()) {
-        true => Ok(None),
-        false => Err(UNCHECKED),
-    };
-    if base.on_kernel_file_system {
-        return Err(REFUSED);
-    }
-    // `None` while in `base`.
-    let mut folder: Option<OwnedFd> = None;
-    let mut names = path.components();
-    // The names of the links on the way, before the rest of `names`: the
-    // next one last.
-    let mut detour: Vec<OsString> = Vec::new();
-    let mut links = 0;
-    let mut walked = 0;
-    loop {
-        let name = match detour.pop() {
-            Some(name) => Cow::Owned(name),
-            None => match names.next() {
-                Some(Component::CurDir) => continue,
-                Some(part) => Cow::Borrowed(part.as_os_str()),
-                None => break,
-            },
+impl Reader {
+    /// The rules that count in `folder`, below those of `above`.
+    fn rules(&self, folder: &Path, above: &Arc<Rules>) -> Arc<Rules> {
+        let ignore = self.text(&folder.join(".ignore"));
+        let gitignore = self.text(&folder.join(".gitignore"));
+        let git = self.git_folder(folder);
+        let exclude = match &git {
+            Some(git) => self.text(&git.join("info/exclude")),
+            None => String::new(),
         };
-        // Refused, not missing: the kernel may reach the file.
-        walked += 1;
-        if walked > MAX_NAMES {
-            return Err(TOO_MANY);
+        if ignore.is_empty() && gitignore.is_empty() && git.is_none() {
+            return above.clone();
         }
-        let last = detour.is_empty() && names.clone().next().is_none();
-        let at = folder.as_ref().map_or(base.fd.as_fd(), |fd| fd.as_fd());
-        let stat = match statat(at, &*name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => stat,
-            Err(error) => return gone(error),
+        let globs = |text: &str| {
+            let mut builder = GitignoreBuilder::new(folder);
+            for line in text.trim_start_matches('\u{feff}').lines() {
+                // A line that is not a glob counts for nothing, as in git.
+                let _ = builder.add_line(None, line);
+            }
+            builder.build().unwrap_or_else(|_| Gitignore::empty())
         };
-        match FileType::from_raw_mode(stat.st_mode) {
-            FileType::Symlink => {
-                // The kernel's limit: the walker gets ELOOP too.
-                links += 1;
-                if links > 40 {
-                    return Ok(None);
-                }
-                let target = match readlinkat(at, &*name, Vec::new()) {
-                    Ok(target) => target,
-                    Err(error) => return gone(error),
-                };
-                let target = Path::new(OsStr::from_bytes(target.as_bytes()));
-                let parts = target
-                    .components()
-                    .filter(|part| *part != Component::CurDir);
-                // Counted before they are kept: 40 links of 2,000 names each
-                // would cost as much as 80,000 names.
-                if walked + detour.len() + parts.clone().count() > MAX_NAMES {
-                    return Err(TOO_MANY);
-                }
-                detour.extend(parts.rev().map(|part| part.as_os_str().to_owned()));
-            }
-            // A file can be mounted on its own, from another file system
-            // than its folder's.
-            FileType::RegularFile if last => {
-                let kernel = match base.devices.known(stat.st_dev) {
-                    Some(kernel) => kernel,
-                    None => {
-                        let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                        match openat(at, &*name, flags, Mode::empty()) {
-                            Ok(file) => base.devices.of_kernel(stat.st_dev, &file),
-                            Err(error) => return gone(error),
-                        }
-                    }
-                };
-                if kernel {
-                    return Err(REFUSED);
-                }
-                return Ok(Some(Found {
-                    regular: true,
-                    len: stat.st_size as u64,
-                }));
-            }
-            _ if last => {
-                return Ok(Some(Found {
-                    regular: false,
-                    len: 0,
-                }));
-            }
-            FileType::Directory => {
-                let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                let next = match openat(at, &*name, flags, Mode::empty()) {
-                    Ok(next) => next,
-                    Err(error) => return gone(error),
-                };
-                if base.devices.of_kernel(stat.st_dev, &next) {
-                    return Err(REFUSED);
-                }
-                folder = Some(next);
-            }
-            _ => return Ok(None),
-        }
+        Arc::new(Rules {
+            above: Some(above.clone()),
+            ignore: globs(&ignore),
+            gitignore: globs(&gitignore),
+            exclude: globs(&exclude),
+            is_repository: self.in_repo && git.is_some(),
+        })
     }
-    // `path` leads to a folder.
-    Ok(Some(Found {
-        regular: false,
-        len: 0,
-    }))
-}
 
-/// macOS has no procfs.
-#[cfg(not(target_os = "linux"))]
-fn find(base: &Base, path: &Path) -> Result<Option<Found>, &'static str> {
-    let file = match base.path.join(path).metadata() {
-        Ok(file) => file,
-        Err(error) if missing(&error) => return Ok(None),
-        Err(_) => return Err(UNCHECKED),
-    };
-    Ok(Some(Found {
-        regular: file.is_file(),
-        len: file.len(),
-    }))
-}
-
-/// Checks git's `info/exclude` in `folder`, and the files that lead the
-/// walker to it. A `.git` file, as in a worktree or a submodule, names the
-/// folder that holds `commondir`, which names the folder that holds
-/// `info/exclude`. The walker reads both names: they are checked before
-/// they are read, and resolved as `ignore` resolves them, so that a
-/// relative `gitdir:` counts from the current folder of mdame. Gives the
-/// size of `info/exclude` alone: the walker builds no globs from the two
-/// others.
-fn check_git_exclude(folder: &Base) -> Result<u64, (PathBuf, &'static str)> {
-    let refused = |why: &'static str| (folder.path.join(".git"), why);
-    match find(folder, Path::new(".git")).map_err(refused)? {
-        None => return Ok(0),
-        Some(file) if file.regular => judge(&file).map_err(refused)?,
-        Some(_) => return check(folder, Path::new(".git/info/exclude")),
-    };
-    let gitdir = first_line(&folder.path.join(".git")).map_err(refused)?;
-    let Some(gitdir) = gitdir.and_then(|line| line.strip_prefix("gitdir: ").map(PathBuf::from))
-    else {
-        return Ok(0);
-    };
-    // As the walker opens them: from `/`, or from the current folder.
-    let check_here = |path: &Path| {
-        let start = Path::new(if path.is_absolute() { "/" } else { "." });
-        match Base::open(start, folder.devices) {
-            Ok(base) => check(&base, path),
-            Err(error) if missing(&error) => Ok(0),
-            Err(_) => Err((path.to_owned(), UNCHECKED)),
+    /// The folder that holds git's `info/exclude`, if `folder` is a
+    /// repository. In a worktree or a submodule, `.git` is a file that names
+    /// a folder, where `commondir` may name another one.
+    fn git_folder(&self, folder: &Path) -> Option<PathBuf> {
+        let dot_git = folder.join(".git");
+        if dot_git.metadata().ok()?.is_dir() {
+            return Some(dot_git);
         }
-    };
-    let commondir = gitdir.join("commondir");
-    check_here(&commondir)?;
-    let Some(common) = first_line(&commondir).map_err(|why| (commondir.clone(), why))? else {
-        return Ok(0);
-    };
-    let common = if common.starts_with('.') {
-        gitdir.join(common)
-    } else {
-        PathBuf::from(common)
-    };
-    check_here(&common.join("info/exclude"))
-}
+        let text = self.text(&dot_git);
+        let gitdir = text.lines().next().unwrap_or_default();
+        let gitdir = folder.join(gitdir.strip_prefix("gitdir: ").unwrap_or(".git"));
+        let common = self.text(&gitdir.join("commondir"));
+        Some(gitdir.join(common.lines().next().unwrap_or_default()))
+    }
 
-/// As the walker reads it: the bytes after the first line need not be
-/// UTF-8.
-fn first_line(path: &Path) -> Result<Option<String>, &'static str> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if missing(&error) => return Ok(None),
-        Err(_) => return Err(UNCHECKED),
-    };
-    match std::io::BufReader::new(file).lines().next() {
-        Some(Ok(line)) => Ok(Some(line)),
-        // The walker gives up on a first line that is not UTF-8 too.
-        Some(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => Ok(None),
-        Some(Err(_)) => Err(UNCHECKED),
-        None => Ok(None),
+    /// The text of the file at `path`, empty if it is missing or not a
+    /// regular file. Of a longer file, the lines of its first 16 KiB.
+    fn text(&self, path: &Path) -> String {
+        // Before the open: the open of a FIFO frees a writer that waits for
+        // a reader, which then loses its pipe.
+        match path.metadata() {
+            Err(_) => return String::new(),
+            Ok(file) if !file.is_file() => {
+                tracing::warn!("{} is not a regular file: it hides nothing", path.display());
+                return String::new();
+            }
+            Ok(_) => {}
+        }
+        let mut text = Vec::new();
+        // Another file may be there by now: `O_NONBLOCK` keeps the open of a
+        // FIFO from waiting for a writer, and the type is checked again. An
+        // error gives what was read before it.
+        let _ = std::fs::File::options()
+            .read(true)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32)
+            .open(path)
+            .and_then(|file| match file.metadata()?.is_file() {
+                true => file.take(MAX_IGNORE_FILE + 1).read_to_end(&mut text),
+                false => Ok(0),
+            });
+        let size = text.len() as u64;
+        let before = self.read.fetch_add(size, Ordering::Relaxed);
+        if before + size > MAX_IGNORE_BYTES {
+            // One warning for each walk.
+            if before <= MAX_IGNORE_BYTES {
+                tracing::warn!(
+                    "the ignore files hold more than 1 MiB in all: {} and the next ones hide nothing",
+                    path.display()
+                );
+            }
+            return String::new();
+        }
+        if size > MAX_IGNORE_FILE {
+            tracing::warn!(
+                "{} is over 16 KiB: the lines after that hide nothing",
+                path.display()
+            );
+            let end = text.iter().rposition(|&byte| byte == b'\n');
+            text.truncate(end.unwrap_or(0));
+        }
+        String::from_utf8_lossy(&text).into_owned()
     }
 }
 
 /// What `keep` gives for each entry of the workspace that the tree may
 /// show, folders included: gitignored entries, `.git` and `.mdame` stay
-/// out, and so does a folder with a bad ignore file. A folder comes before
-/// its entries: the walker visits it first, since a visit can skip a
-/// folder's entries (`WalkState::Skip`). The rest of the order changes from
-/// walk to walk. If a bad ignore file at or above the root refuses the
-/// whole folder, the error says which and why.
-pub fn walk<T: Send>(
-    root: &Path,
-    keep: impl Fn(&DirEntry) -> Option<T> + Sync,
-) -> Result<Vec<T>, String> {
+/// out. `keep` gets the path from the root, and whether it is a folder. A
+/// folder comes before its entries, and the rest of the order changes from
+/// walk to walk. Empty, without the root either, if the root is gone or
+/// cannot be read.
+pub fn walk<T: Send>(root: &Path, keep: impl Fn(&Path, bool) -> Option<T> + Sync) -> Vec<T> {
     let _walking = WALKING.lock().unwrap_or_else(PoisonError::into_inner);
-    let kept = Mutex::new(Vec::new());
-    // A notes folder can have a .gitignore without being a git repository.
-    // Ignore files above the root count only inside a repository, as in
-    // git: a `.gitignore` in a home folder without `.git` must not hide
-    // the notes below it.
-    // The walker reads the ignore files of the root and of each folder above
-    // it before any filter, even those whose rules it does not apply. Above
-    // the real path of the root: a link may lead to it by now.
-    let Ok(real) = root.canonicalize() else {
-        return Ok(Vec::new());
-    };
-    let in_repo = real.ancestors().any(|dir| dir.join(".git").exists());
-    let read = AtomicU64::new(0);
-    let devices = Devices::default();
-    let bad = real
-        .ancestors()
-        .find_map(|folder| bad_ignore_file(folder, &read, &devices));
-    if let Some((file, why)) = bad {
-        let refused = format!("{} {why}", file.display());
-        tracing::warn!("the tree is empty: {refused}");
-        return Err(refused);
+    // A link that took the place of the root leads to another folder.
+    if root.is_symlink() || root.read_dir().is_err() {
+        return Vec::new();
     }
-    WalkBuilder::new(root)
-        // In a repository, true stops the parent scan at its root.
-        .require_git(in_repo)
-        // Git reads core.excludesFile only in a repository, too.
-        .git_global(in_repo)
-        .parents(in_repo)
-        .hidden(false)
-        .filter_entry(move |entry| {
-            if is_git_or_mdame(entry.file_name()) {
-                return false;
+    let Ok(root) = root.canonicalize() else {
+        return Vec::new();
+    };
+    // A notes folder can have a .gitignore without being a git repository.
+    // Ignore files above the root, and the global one of git, count only
+    // inside a repository, as in git: a `.gitignore` in a home folder
+    // without `.git` must not hide the notes below it.
+    let in_repo = root.ancestors().any(|dir| dir.join(".git").exists());
+    let global = if in_repo {
+        Gitignore::global().0
+    } else {
+        Gitignore::empty()
+    };
+    let reader = Reader {
+        in_repo,
+        read: AtomicU64::new(0),
+    };
+    let mut rules = Arc::new(Rules {
+        above: None,
+        ignore: Gitignore::empty(),
+        gitignore: Gitignore::empty(),
+        exclude: Gitignore::empty(),
+        is_repository: false,
+    });
+    if in_repo {
+        let above: Vec<&Path> = root.ancestors().skip(1).collect();
+        for folder in above.into_iter().rev() {
+            rules = reader.rules(folder, &rules);
+        }
+    }
+    let keep = |path: &Path, is_folder| keep(path.strip_prefix(&root).ok()?, is_folder);
+    // What `keep` gives for `folder` and its files, and the folders in it.
+    let visit = |folder: &Path, above: &Arc<Rules>| {
+        let rules = reader.rules(folder, above);
+        let mut kept = Vec::from_iter(keep(folder, true));
+        let mut left = Vec::new();
+        for entry in folder.read_dir().into_iter().flatten().flatten() {
+            let path = entry.path();
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if is_git_or_mdame(&entry.file_name()) || rules.hide(&path, is_folder, &global) {
+                continue;
             }
-            let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
-            // Before the walker reads them.
-            let bad = is_folder
-                .then(|| bad_ignore_file(entry.path(), &read, &devices))
-                .flatten();
-            if let Some((file, why)) = &bad {
-                tracing::warn!("skipped: {} {why}", file.display());
+            if is_folder {
+                left.push((path, rules.clone()));
+            } else {
+                kept.extend(keep(&path, false));
             }
-            bad.is_none()
-        })
-        .threads(WALK_THREADS)
-        .build_parallel()
-        .run(|| {
-            Box::new(|entry| {
-                if let Some(item) = entry.ok().and_then(|entry| keep(&entry)) {
-                    kept.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(item);
+        }
+        (kept, left)
+    };
+    let walk = Mutex::new(Walk {
+        kept: Vec::new(),
+        left: vec![(root.clone(), rules)],
+        busy: 0,
+    });
+    let changed = Condvar::new();
+    std::thread::scope(|scope| {
+        for _ in 0..WALK_THREADS {
+            scope.spawn(|| {
+                let mut state = walk.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    state = changed
+                        .wait_while(state, |walk| walk.left.is_empty() && walk.busy > 0)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let Some((folder, rules)) = state.left.pop() else {
+                        break;
+                    };
+                    state.busy += 1;
+                    drop(state);
+                    let (kept, left) = visit(&folder, &rules);
+                    state = walk.lock().unwrap_or_else(PoisonError::into_inner);
+                    state.kept.extend(kept);
+                    state.left.extend(left);
+                    state.busy -= 1;
+                    changed.notify_all();
                 }
-                WalkState::Continue
-            })
-        });
-    Ok(kept.into_inner().unwrap_or_else(PoisonError::into_inner))
+            });
+        }
+    });
+    walk.into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .kept
+}
+
+struct Walk<T> {
+    kept: Vec<T>,
+    /// The folders still to visit, with the rules of the folder above.
+    left: Vec<(PathBuf, Arc<Rules>)>,
+    /// The threads that visit a folder now: each may find more folders.
+    busy: usize,
 }
 
 /// The family and modified time of a viewable file, or `None` for
@@ -523,7 +316,7 @@ pub fn walk<T: Send>(
 /// the root itself is hidden or in one.
 /// The `Dir` follows a symlink only while it stays in the workspace, so a
 /// link to a file inside counts as a file and a link out is left out; the
-/// walker does not descend into a link to a folder.
+/// walk does not enter a link to a folder.
 fn viewable_file(dir: &Dir, hidden_root: bool, relative: &str) -> Option<File> {
     let family = Family::of(relative)?;
     if family != Family::Markdown && (hidden_root || is_hidden(Path::new(relative))) {
@@ -616,7 +409,7 @@ mod tests {
     }
 
     fn walk(root: &Path) -> Node {
-        build(&Workspace::open(root).unwrap()).root
+        build(&Workspace::open(root).unwrap())
     }
 
     fn tree_paths(node: &Node) -> Vec<String> {
@@ -724,7 +517,7 @@ mod tests {
     /// `walk`, which fails this test rather than block it on a FIFO. The walk
     /// that blocks still holds the walk lock, so the other tests that walk
     /// wait too.
-    fn walk_within_seconds(root: &Path) -> Tree {
+    fn walk_within_seconds(root: &Path) -> Node {
         let (sender, receiver) = std::sync::mpsc::channel();
         let root = root.to_owned();
         std::thread::spawn(move || sender.send(build(&Workspace::open(&root).unwrap())));
@@ -738,225 +531,79 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_with_a_bad_ignore_file_is_skipped() {
+    fn an_ignore_file_that_is_not_a_regular_file_gives_no_rules() {
         use std::os::unix::fs::symlink;
         let root = crate::workspace::tempdir();
-        for folder in ["fifo", "device", "repo", "large", "fine"] {
+        for folder in ["device", "fifo", "repo", "worktree"] {
             write(root.path(), &format!("{folder}/a.md"), 1);
         }
+        mkfifo(&root.path().join(".ignore"));
         mkfifo(&root.path().join("fifo/.gitignore"));
-        symlink("/dev/null", root.path().join("device/.ignore")).unwrap();
+        symlink("/dev/zero", root.path().join("device/.ignore")).unwrap();
         fs::create_dir_all(root.path().join("repo/.git/info")).unwrap();
-        symlink("/dev/null", root.path().join("repo/.git/info/exclude")).unwrap();
-        let large = fs::File::create(root.path().join("large/.gitignore")).unwrap();
-        large.set_len(MAX_IGNORE_FILE + 1).unwrap();
-        // A regular file in procfs, small should the check break.
-        if cfg!(target_os = "linux") {
-            write(root.path(), "procfs/a.md", 1);
-            symlink("/proc/self/status", root.path().join("procfs/.gitignore")).unwrap();
-        }
-        fs::write(root.path().join("fine/.gitignore"), "").unwrap();
+        mkfifo(&root.path().join("repo/.git/info/exclude"));
+        let git = crate::workspace::tempdir();
+        mkfifo(&git.path().join("commondir"));
+        let dot_git = format!("gitdir: {}\n", git.path().display());
+        fs::write(root.path().join("worktree/.git"), dot_git).unwrap();
 
-        let paths = tree_paths(&walk_within_seconds(root.path()).root);
-        assert_eq!(paths, ["", "fine", "fine/a.md"]);
+        let paths = tree_paths(&walk_within_seconds(root.path()));
+        let files: Vec<_> = paths.iter().filter(|path| path.ends_with(".md")).collect();
+        assert_eq!(
+            files,
+            ["device/a.md", "fifo/a.md", "repo/a.md", "worktree/a.md"]
+        );
+    }
+
+    /// A `gitdir:` that is not absolute, as in a submodule, counts from the
+    /// folder that holds `.git`.
+    #[test]
+    fn the_exclude_of_a_worktree_or_a_submodule_applies() {
+        let root = crate::workspace::tempdir();
+        let git = crate::workspace::tempdir();
+        fs::create_dir_all(git.path().join("common/info")).unwrap();
+        fs::write(git.path().join("common/info/exclude"), "b.md\n").unwrap();
+        fs::write(git.path().join("commondir"), "./common\n").unwrap();
+        write(root.path(), "a.md", 1);
+        write(root.path(), "b.md", 1);
+        let name = git.path().file_name().unwrap().to_str().unwrap();
+        for gitdir in [git.path().to_str().unwrap(), &format!("../{name}")] {
+            let dot_git = format!("gitdir: {gitdir}\n");
+            fs::write(root.path().join(".git"), dot_git).unwrap();
+            assert_eq!(tree_paths(&walk(root.path())), ["", "a.md"], "{gitdir}");
+        }
     }
 
     #[test]
-    fn a_worktree_with_a_bad_ignore_file_is_skipped() {
+    fn the_lines_of_an_ignore_file_count_up_to_16_kib() {
         let root = crate::workspace::tempdir();
-        let git = crate::workspace::tempdir();
-        // The walker reads only the first line of `.git` and of
-        // `commondir`: a byte that is not UTF-8 after it must not stop the
-        // checks.
-        let worktree = |name: &str| {
-            let gitdir = git.path().join(name);
-            fs::create_dir_all(gitdir.join("common/info")).unwrap();
-            fs::write(gitdir.join("commondir"), b"./common\n\xff\n").unwrap();
-            let dot_git = [
-                format!("gitdir: {}\n", gitdir.display()).as_bytes(),
-                b"\xff\n",
-            ]
-            .concat();
-            write(root.path(), &format!("{name}/a.md"), 1);
-            fs::write(root.path().join(name).join(".git"), dot_git).unwrap();
-            gitdir
-        };
-        let fifo = worktree("fifo");
-        fs::remove_file(fifo.join("commondir")).unwrap();
-        mkfifo(&fifo.join("commondir"));
-        let exclude = worktree("exclude");
-        mkfifo(&exclude.join("common/info/exclude"));
-        let fine = worktree("fine");
-        fs::write(fine.join("common/info/exclude"), "b.md\n").unwrap();
-        write(root.path(), "fine/b.md", 1);
+        // The cut leaves `late` of the last line, which must not count.
+        let blank = "\n".repeat(MAX_IGNORE_FILE as usize - 12);
+        let text = format!("early.md\n{blank}late.md\n");
+        fs::write(root.path().join(".gitignore"), text).unwrap();
+        for file in ["early.md", "late.md", "late/a.md"] {
+            write(root.path(), file, 1);
+        }
 
-        let paths = tree_paths(&walk_within_seconds(root.path()).root);
-        assert_eq!(paths, ["", "fine", "fine/a.md"]);
+        assert_eq!(
+            tree_paths(&walk(root.path())),
+            ["", "late", "late/a.md", "late.md"]
+        );
     }
 
     #[test]
     fn the_ignore_files_of_a_walk_stop_at_1_mib() {
         let root = crate::workspace::tempdir();
-        // Room for the ignore files above the temporary folder, such as a
-        // ~/.gitignore: `fit` files still fit with 4 KiB above.
         let fit = MAX_IGNORE_BYTES / MAX_IGNORE_FILE;
-        let blank = "\n".repeat((MAX_IGNORE_FILE - 4096 / fit) as usize);
+        let text = format!("{}a.md\n", "\n".repeat(MAX_IGNORE_FILE as usize - 5));
         for index in 0..fit + 2 {
             write(root.path(), &format!("{index}/a.md"), 1);
-            fs::write(root.path().join(format!("{index}/.gitignore")), &blank).unwrap();
+            fs::write(root.path().join(format!("{index}/.gitignore")), &text).unwrap();
         }
 
-        let paths = tree_paths(&walk_within_seconds(root.path()).root);
+        let paths = tree_paths(&walk(root.path()));
         let shown = paths.iter().filter(|path| path.ends_with("/a.md")).count();
-        assert_eq!(shown as u64, fit);
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn an_ignore_file_through_procfs_is_refused() {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::symlink;
-        // The targets are missing now, but may exist in the folder that the
-        // walker has open under the same number: the open folder here, and
-        // a number that nothing has open yet.
-        let root = crate::workspace::tempdir();
-        let other = crate::workspace::tempdir();
-        let open = fs::File::open(other.path()).unwrap();
-        let read = AtomicU64::new(0);
-        let refused = |folder: &Path| {
-            let (bad, why) = bad_ignore_file(folder, &read, &Devices::default()).unwrap();
-            assert!(why.contains("file system of the kernel"), "{why}");
-            bad
-        };
-        for fd in [open.as_raw_fd(), 999_999] {
-            let magic = format!("/proc/self/fd/{fd}");
-
-            let link = root.path().join(format!("link-{fd}"));
-            fs::create_dir(&link).unwrap();
-            symlink(format!("{magic}/z"), link.join(".gitignore")).unwrap();
-            assert_eq!(refused(&link), link.join(".gitignore"));
-
-            let module = root.path().join(format!("module-{fd}"));
-            fs::create_dir(&module).unwrap();
-            fs::write(module.join(".git"), format!("gitdir: {magic}\n")).unwrap();
-            assert_eq!(
-                refused(&module),
-                PathBuf::from(format!("{magic}/commondir"))
-            );
-
-            let repo = root.path().join(format!("repo-{fd}"));
-            fs::create_dir(&repo).unwrap();
-            symlink(&magic, repo.join(".git")).unwrap();
-            assert_eq!(refused(&repo), repo.join(".git"));
-        }
-    }
-
-    #[test]
-    fn only_the_errors_that_stop_the_walker_count_as_missing() {
-        use std::io::{Error, ErrorKind};
-        for kind in [
-            ErrorKind::NotFound,
-            ErrorKind::PermissionDenied,
-            ErrorKind::InvalidInput,
-        ] {
-            assert!(missing(&Error::from(kind)), "{kind:?}");
-        }
-        assert!(missing(&Error::from(rustix::io::Errno::LOOP)));
-        assert!(!missing(&Error::from(rustix::io::Errno::MFILE)));
-        assert!(!missing(&Error::from(ErrorKind::Other)));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn a_path_of_too_many_names_is_refused() {
-        use std::os::unix::fs::symlink;
-        let root = crate::workspace::tempdir();
-        fs::create_dir_all(root.path().join("folder/a")).unwrap();
-        fs::write(root.path().join("folder/x"), "").unwrap();
-        let target = format!("{}x", "a/../".repeat(130));
-        symlink(target, root.path().join("folder/.gitignore")).unwrap();
-
-        let read = AtomicU64::new(0);
-        let devices = Devices::default();
-        let (bad, why) = bad_ignore_file(&root.path().join("folder"), &read, &devices).unwrap();
-        assert_eq!(bad, root.path().join("folder/.gitignore"));
-        assert!(why.contains("256 names"), "{why}");
-
-        // Two links that name each other, each through 200 names: the
-        // walker gets ELOOP, but only after 40 links of 200 names.
-        let chain = root.path().join("chain");
-        fs::create_dir_all(chain.join("a")).unwrap();
-        let long = "/a/..".repeat(100);
-        symlink(format!("two{long}"), chain.join("one")).unwrap();
-        symlink(format!("one{long}"), chain.join("two")).unwrap();
-        symlink("one", chain.join(".gitignore")).unwrap();
-        let (bad, why) = bad_ignore_file(&chain, &read, &devices).unwrap();
-        assert_eq!(bad, chain.join(".gitignore"));
-        assert!(why.contains("256 names"), "{why}");
-    }
-
-    #[test]
-    fn the_files_that_lead_to_info_exclude_count_for_nothing_in_the_budget() {
-        let root = crate::workspace::tempdir();
-        let gitdir = root.path().join("gitdir");
-        fs::create_dir_all(gitdir.join("common")).unwrap();
-        fs::write(gitdir.join("commondir"), "./common\n").unwrap();
-        let module = root.path().join("module");
-        fs::create_dir(&module).unwrap();
-        fs::write(
-            module.join(".git"),
-            format!("gitdir: {}\n", gitdir.display()),
-        )
-        .unwrap();
-
-        let spent = AtomicU64::new(MAX_IGNORE_BYTES);
-        assert_eq!(bad_ignore_file(&module, &spent, &Devices::default()), None);
-    }
-
-    #[test]
-    fn a_bad_ignore_file_at_or_above_the_root_gives_an_empty_tree() {
-        let root = crate::workspace::tempdir();
-        write(root.path(), "a.md", 1);
-        mkfifo(&root.path().join(".gitignore"));
-        assert_eq!(tree_paths(&walk_within_seconds(root.path()).root), [""]);
-
-        let parent = crate::workspace::tempdir();
-        mkfifo(&parent.path().join(".ignore"));
-        write(parent.path(), "notes/a.md", 1);
-        let notes = parent.path().join("notes");
-        let tree = walk_within_seconds(&notes);
-        assert_eq!(tree_paths(&tree.root), [""]);
-        let ignore = parent.path().canonicalize().unwrap().join(".ignore");
-        let expected = format!("{} is not a regular file", ignore.display());
-        assert_eq!(tree.refused, Some(expected));
-
-        let outer = crate::workspace::tempdir();
-        mkfifo(&outer.path().join(".gitignore"));
-        fs::create_dir_all(outer.path().join("repo/.git")).unwrap();
-        write(outer.path(), "repo/notes/a.md", 1);
-        let notes = outer.path().join("repo/notes");
-        assert_eq!(tree_paths(&walk_within_seconds(&notes).root), [""]);
-    }
-
-    #[test]
-    fn the_folders_above_the_real_path_of_the_root_are_checked() {
-        use std::os::unix::fs::symlink;
-        let outer = crate::workspace::tempdir();
-        write(outer.path(), "a/b/x.md", 1);
-        mkfifo(&outer.path().join("a/.ignore"));
-        let links = crate::workspace::tempdir();
-        let docs = links.path().join("docs");
-        write(&docs, "y.md", 1);
-        let workspace = Workspace::open(&docs).unwrap();
-        // A pull turns the folder into a link.
-        fs::remove_dir_all(&docs).unwrap();
-        symlink(outer.path().join("a/b"), &docs).unwrap();
-
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || sender.send(build(&workspace).root));
-        let wait = std::time::Duration::from_secs(5);
-        let tree = receiver.recv_timeout(wait).expect("the walk ends");
-        assert_eq!(tree_paths(&tree), [""]);
+        assert_eq!(shown, 2);
     }
 
     #[test]
@@ -1030,6 +677,20 @@ mod tests {
         assert_eq!(tree_paths(&walk(root.path())), ["", "a.md", "b.md"]);
     }
 
+    /// `Dir` keeps the folder that mdame opened, but the watcher goes by the
+    /// paths that the walk gives.
+    #[test]
+    fn a_link_in_place_of_the_root_is_not_walked() {
+        let outside = crate::workspace::tempdir();
+        write(outside.path(), "docs/secret.md", 1);
+        let parent = crate::workspace::tempdir();
+        let root = parent.path().join("ws");
+        std::os::unix::fs::symlink(outside.path(), &root).unwrap();
+
+        let walked = super::walk(&root, |path, _| Some(path.to_owned()));
+        assert_eq!(walked, Vec::<PathBuf>::new());
+    }
+
     #[test]
     fn the_walk_gives_a_folder_before_its_entries() {
         let root = crate::workspace::tempdir();
@@ -1040,7 +701,7 @@ mod tests {
         }
         // The order changes from walk to walk.
         for _ in 0..20 {
-            let walked = super::walk(root.path(), |entry| Some(entry.path().to_owned())).unwrap();
+            let walked = super::walk(root.path(), |path, _| Some(path.to_owned()));
             assert_eq!(walked.len(), 1 + 4 + 16 + 16);
             for (i, path) in walked.iter().enumerate().skip(1) {
                 let parent = path.parent().unwrap();

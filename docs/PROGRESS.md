@@ -1456,6 +1456,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 1: on a disk that ignores case, as on macOS, the code of a handoff also opened in upper case, and mdame then did not see that the code was used twice. `is_token` now takes lower case only.
 - Review, round 1: a start with a token file left the state folder open to other accounts if it was so, and they could then replace `instances/`. Each start makes both folders 0700 again, as before the handoff through files.
 - Review, round 1: a request with 1,800 values of `c` made mdame open 1,800 files while every other request waited. mdame now looks up the first value only.
+- Review, round 1: a Restore that the server refused could look saved, when its text was the last one that the editor saved. A later write by an agent then replaced it, Ctrl+S did nothing, and Esc asked nothing. A refused save now counts as unsaved edits until a save lands or Reload. The check `restore-refused` failed before the fix.
 
 ## Next
 

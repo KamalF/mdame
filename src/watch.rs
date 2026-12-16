@@ -75,6 +75,7 @@ pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<()
     let folders = Folders {
         root: root.to_owned(),
         watched: HashSet::new(),
+        lost: false,
     };
     // Walking the workspace blocks: not on a thread of tokio.
     std::thread::spawn(move || forward(&received, debouncer, folders, &sender));
@@ -119,6 +120,7 @@ fn forward(
             .chain(received.try_iter())
             .flat_map(unpack)
             .collect();
+        let lost = folders.lost;
         let found = if batch.iter().any(|event| folders.changed_by(event)) {
             folders.update(&mut debouncer, &batch)
         } else {
@@ -126,6 +128,10 @@ fn forward(
         };
         let mut events = events(&folders, &batch, &found, watches_whole_trees());
         drop_echoes(&mut events, &mut renamed, Instant::now());
+        // The first walk that works after one that failed.
+        if lost && !folders.lost {
+            events = vec![Event::Resync];
+        }
         for mut event in events {
             if let Event::Created { path, id } = &mut event {
                 *id = dir.as_ref().and_then(|dir| file_id(dir, path));
@@ -171,6 +177,8 @@ fn drop_echoes(events: &mut Vec<Event>, renamed: &mut Vec<(String, Instant)>, no
 struct Folders {
     root: PathBuf,
     watched: HashSet<PathBuf>,
+    /// Events may be lost since the last walk that could read the root.
+    lost: bool,
 }
 
 impl Folders {
@@ -178,9 +186,9 @@ impl Folders {
     /// Gives the entries of the folders that were not watched before: they
     /// may have been written before their folder's watch.
     fn update(&mut self, debouncer: &mut Debounced, batch: &[notify::Event]) -> Vec<PathBuf> {
-        // Events were lost, and with them the removals that dropped
-        // watches: every folder is watched again.
-        let rescan = batch.iter().any(notify::Event::need_rescan);
+        // With the events, the removals that dropped watches are lost:
+        // every folder is watched again.
+        self.lost |= batch.iter().any(notify::Event::need_rescan);
         // notify drops the watches of a folder removed or moved away, and
         // of the folders below it, even if the path is back by now. FSEvents
         // never tells the side of a rename (`Any`): a folder swapped for
@@ -224,13 +232,11 @@ impl Folders {
             });
             // The root cannot be read, maybe for a moment, such as for a
             // lack of file descriptors: the watches stay, so that the next
-            // change of a folder walks again. After lost events, that walk must
-            // watch every folder again, so they count as not watched.
+            // change of a folder walks again. A new folder sends nothing
+            // until then.
             if walked.is_empty() {
-                if rescan {
-                    self.watched.retain(|folder| *folder == self.root);
-                }
-                break;
+                self.lost = true;
+                return found;
             }
             for (path, is_folder) in walked {
                 let parent = path.parent().filter(|parent| folders.contains(*parent));
@@ -241,7 +247,7 @@ impl Folders {
                     folders.insert(path);
                 }
             }
-            let all = rescan && walk == 0;
+            let all = self.lost && walk == 0;
             let added = !watches_whole_trees()
                 && watch_folders(debouncer, &self.watched, &mut folders, all);
             self.watched = folders;
@@ -249,6 +255,7 @@ impl Folders {
                 break;
             }
         }
+        self.lost = false;
         found
     }
 
@@ -533,6 +540,7 @@ mod tests {
         let folders = Folders {
             root: PathBuf::from("/ws"),
             watched: HashSet::from(["/ws".into(), "/ws/sub".into()]),
+            lost: false,
         };
         events(&folders, batch, &[], false)
     }
@@ -546,6 +554,7 @@ mod tests {
         let folders = Folders {
             watched: HashSet::from([root.clone(), root.join("sub")]),
             root,
+            lost: false,
         };
         let at = |name: &str| folders.root.join(name).to_str().unwrap().to_owned();
         let changes = |event: notify::Event| folders.changed_by(&event);
@@ -569,6 +578,7 @@ mod tests {
         let folders = Folders {
             root: PathBuf::from("/ws"),
             watched: HashSet::from(["/ws".into(), "/ws/new".into()]),
+            lost: false,
         };
         let batch = [create("/ws/new")];
         let found = |count: usize| -> Vec<PathBuf> {
@@ -657,6 +667,7 @@ mod tests {
         let mut folders = Folders {
             root: root.clone(),
             watched: HashSet::new(),
+            lost: false,
         };
         folders.update(&mut debouncer, &[]);
         let mode = |mode| {
@@ -703,6 +714,7 @@ mod tests {
         let mut folders = Folders {
             root: root.clone(),
             watched: HashSet::new(),
+            lost: false,
         };
         folders.update(&mut debouncer, &[]);
         std::fs::remove_dir(root.join("docs")).unwrap();
@@ -728,6 +740,7 @@ mod tests {
         let mut folders = Folders {
             root: root.clone(),
             watched: HashSet::new(),
+            lost: false,
         };
         folders.update(&mut debouncer, &[]);
         std::fs::remove_dir(root.join("docs")).unwrap();
@@ -754,6 +767,7 @@ mod tests {
         let folders = Folders {
             root: PathBuf::from("/ws"),
             watched: HashSet::from(["/ws".into(), "/ws/sub".into(), "/ws/b".into()]),
+            lost: false,
         };
         let found = [PathBuf::from("/ws/b/y.md")];
         assert_eq!(
@@ -923,6 +937,7 @@ mod tests {
         let folders = Folders {
             root: root.path().to_owned(),
             watched: HashSet::from([root.path().to_owned()]),
+            lost: false,
         };
         let batch: Vec<_> = batch
             .iter()

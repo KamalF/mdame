@@ -472,6 +472,23 @@ async fn a_folder_swapped_through_moves_stays_watched() {
     watched.assert_next(&[created("docs/c.md")]).await;
 }
 
+/// A walk that cannot read the root, as for a lack of file descriptors,
+/// watches no new folder: the changes in one are lost until the next walk.
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn a_walk_after_one_that_could_not_read_the_root_gives_a_resync() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut watched = Watched::new(&[A]);
+    let root = watched.path("");
+    let chmod = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o300);
+    fs::create_dir(root.join("one")).unwrap();
+    watched.next().await;
+    chmod(0o700);
+    fs::create_dir(root.join("two")).unwrap();
+    watched.assert_next(&[Event::Resync]).await;
+}
+
 #[tokio::test]
 async fn a_tab_connected_during_the_first_walk_gets_a_resync() {
     let dir = common::tempdir();

@@ -1461,6 +1461,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - `cargo mutants` on the Rust code of the milestone, 16 December 2026: 328 mutants, 216 caught, 13 timeouts, 88 unviable, 11 missed. One of these showed a gap: the test of the ignore file over 16 KiB now also covers a cut one byte earlier. `.cargo/mutants.toml` gives the reason for the others.
 - Review, round 2: a panic during a visit of the walk left the other threads waiting, so no tree, search or live update came until a restart. The walker of the `ignore` crate ended that request only. `Busy` now counts the visit down on drop. A test makes a walk panic.
 - A folder with `.jj` and no `.git` no longer counts as a repository, as in git: the `.gitignore` files of the repository above it apply there.
+- Review, round 2: Esc about 0.2 s after Ctrl+S showed the top of the file, since the event of the save reached the view while it loaded, and the view then loaded again without the line of the editor. The batch of events had made this more likely. A file that still loads now keeps its line. The check `esc-after-save` failed before the fix.
 
 ## Next
 

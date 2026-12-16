@@ -100,6 +100,9 @@ export function viewHref(href: string): string {
   return "/view/" + href.slice("/raw/".length);
 }
 
+/** The last file that `showFile` asked for, with its `line`. */
+let opening: { path: string; line?: number } | undefined;
+
 /** Shows the rendered file in `el`, and returns its `/api/file` answer, or
  * null when it failed or a later request replaced this one. With `line`,
  * that source line shows at the top, in the place of the `#…` target. */
@@ -120,6 +123,7 @@ export async function showFile(
   }
   const signal = renders.next();
   shown = undefined;
+  opening = { path, line };
   leaveFor(path);
   const file = await fetchFile(el, path, signal);
   if (!file) return null;
@@ -150,10 +154,13 @@ export async function showFile(
 /**
  * Shows the new content of the file on screen, replacing only what changed,
  * as `morphInto` does. A file that failed to show, such as a deleted one
- * now back, is shown anew.
+ * now back, is shown anew. So is one that still loads, such as after Esc:
+ * it keeps its line.
  */
 export async function refreshFile(el: HTMLElement, path: string): Promise<FileView | null> {
-  if (shown?.path !== path) return showFile(el, path);
+  if (shown?.path !== path) {
+    return showFile(el, path, opening?.path === path ? opening.line : undefined);
+  }
   const signal = renders.next();
   const file = await fetchFile(el, path, signal);
   if (!file) return null;

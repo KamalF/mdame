@@ -1,6 +1,6 @@
 import { Compartment, type EditorState, type Extension } from "@codemirror/state";
 import { type EditorView, ViewPlugin } from "@codemirror/view";
-import type { getCM } from "@replit/codemirror-vim";
+import type { CodeMirror, getCM } from "@replit/codemirror-vim";
 import { load, store } from "./storage.ts";
 
 const KEY = "mdame:vim";
@@ -38,14 +38,20 @@ export function onVimFailure(report: (reason: string) => void) {
 }
 
 /** A command that refuses a file name: in Vim, `:w other.md` writes
- * another file, and must not write over the open one here. Vim mode shows
- * the message of the error. */
+ * another file, and must not write over the open one here. The message
+ * shows as those of vim mode do. An error thrown here would show too, but
+ * the Enter of the command would then go into the text. */
 function onOpenFile(run: () => void) {
-  return (_editor: unknown, { argString = "" }: { argString?: string }) => {
-    if (!["", "!"].includes(argString.trim())) {
-      throw new Error("Type the command with no file name: it acts on the open file.");
+  return (editor: Pick<CodeMirror, "openNotification">, { argString = "" }: { argString?: string }) => {
+    if (["", "!"].includes(argString.trim())) {
+      run();
+      return;
     }
-    run();
+    const message = document.createElement("div");
+    message.className = "cm-vim-message";
+    message.style.color = "var(--danger)";
+    message.textContent = "Type the command with no file name: it acts on the open file.";
+    editor.openNotification(message, { bottom: true, duration: 15000 });
   };
 }
 

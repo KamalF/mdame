@@ -1465,6 +1465,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 4: a match of the search in the file that the editor shows opened the view at the place of the editor, not at the match. This came with item 8. The check `search-from-editor` failed before the fix.
 - Review, round 5: from `/`, as in a container, mdame walked and watched `/proc` and `/sys`, since the check of the disk of each ignore file had kept them out. The walk now skips both.
 - Review, round 6: if the first walk could not read the root, no folder had a watch, and the live updates stayed off until a restart. The root now gets its watch before the first walk. `start` also opens the folder for the `id` of the files, and no longer goes on without it.
+- Review, round 7: the error of `:w other.md` came as an exception, which the package of Vim mode throws again after it shows the message. The Enter of the command then went into the text as a line break. The message now shows without an exception. The check `vim-write-name` compares the whole text since then.
 
 ## Next
 

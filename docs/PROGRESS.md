@@ -1414,6 +1414,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 
 - Since round 18 of the review, each small file of `/raw` took 41 ms, not under 1 ms, and 60 images took 411 ms, not 4 ms: the body goes out in a write of its own after the headers, and the OS held it until the ACK of the client (Nagle's algorithm). `src/serve.rs` now turns that off. A test of 50 small files on one connection failed before the fix.
 - `q` froze the tab in a large file: 32 s at the end of `dense.md` (1 MB), and 0.9 s at the end of `changelog.md` (196 KB), in a release build in headless Chromium. The time grew with the square of the number of blocks. `quote.ts` now finds the lines in one walk of the article: 0.16 s and 0.02 s in the same check, with 120 fewer lines. In 36,000 random selections, the old and the new code gave the same lines. They can differ in a paragraph with raw HTML that spans lines. The text after a nested code block in a tight list item now gives its exact line.
+- Vim keys: `:w other.md` wrote over the open file with no message, and now gives an error, as `:q other.md` and `:wq other.md` do. After `:q` with unsaved edits, then "Keep editing", the focus was on the page, so each key acted as a shortcut of the page. The editor now takes the focus back. The checks `vim-write-name` and `vim-quit-keep` failed before the fix.
 
 ## Next
 

@@ -49,6 +49,8 @@ pub struct View {
 /// The rendered file at `path`, relative to the workspace root. A file
 /// that exists with no family gives `Unsupported`.
 pub fn view(dir: &Dir, path: &str) -> io::Result<View> {
+    // Before the read: the file can move during a slow render.
+    let id = file_id(dir, path);
     let (file, metadata) = open_file(dir, path, OpenOptions::new().read(true))?;
     let family = Family::of(path).ok_or_else(not_viewable)?;
     let size = metadata.len();
@@ -79,7 +81,7 @@ pub fn view(dir: &Dir, path: &str) -> io::Result<View> {
         html,
         source,
         family,
-        id: file_id(dir, path),
+        id,
         modified: modified_secs(&metadata).unwrap_or(0),
         size,
         too_large,
@@ -140,6 +142,7 @@ pub struct Source {
 /// UTF-8, gives `Unsupported`: a lossy load would corrupt the file on the
 /// next save.
 pub fn source(dir: &Dir, path: &str) -> io::Result<Source> {
+    let id = file_id(dir, path);
     let (file, metadata, _) = open_editable(dir, path, OpenOptions::new().read(true))?;
     let bytes = read_at_most(&file, EDIT_LIMIT)?;
     let version = version(&bytes);
@@ -147,7 +150,7 @@ pub fn source(dir: &Dir, path: &str) -> io::Result<Source> {
     Ok(Source {
         content,
         version,
-        id: file_id(dir, path),
+        id,
         modified: modified_secs(&metadata).unwrap_or(0),
     })
 }

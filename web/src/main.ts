@@ -364,6 +364,8 @@ function showMoved(from: string, to: string) {
   // found".
   if (view.shownPath() === from) view.renameShown(to);
   else view.renameSeen(from, to);
+  // It can move again before its answer comes.
+  if (loadedFile?.path === from) loadedFile = { ...loadedFile, path: to };
   markOpen(to);
   refreshContent(to);
 }

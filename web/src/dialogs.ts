@@ -90,37 +90,30 @@ export function askNewFile(folder: string): Promise<string | null> {
   cancel.className = "is-secondary";
   cancel.textContent = "Cancel";
   const create = document.createElement("button");
-  create.value = "create";
   create.textContent = "Create";
   const dialog = modal("mdame-new-title", "New file", [field, note, error], [cancel, create]);
   cancel.addEventListener("click", () => dialog.close());
   field.focus();
 
   return new Promise((resolve) => {
-    const retry = (message: string) => {
-      error.textContent = message;
-      dialog.showModal();
-    };
-    dialog.addEventListener("close", async () => {
-      if (dialog.returnValue !== "create") {
-        dialog.remove();
-        resolve(null);
-        return;
-      }
-      // Esc keeps the last returnValue: without this, it would create.
-      dialog.returnValue = "";
+    let created: string | null = null;
+    // The dialog stays open until the file exists.
+    dialog.addEventListener("submit", async (event) => {
+      event.preventDefault();
       const path = newFilePath(field.value);
-      if (path === null) {
-        retry("Type a name for the file.");
-        return;
-      }
       try {
+        if (path === null) throw new Error("Type a name for the file.");
         await api("POST", "/api/file", { path });
-        dialog.remove();
-        resolve(path);
+        created = path;
+        dialog.close();
       } catch (failure) {
-        retry((failure as Error).message);
+        error.textContent = (failure as Error).message;
+        field.focus();
       }
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(created);
     });
   });
 }

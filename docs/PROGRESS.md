@@ -1438,6 +1438,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - The key of a block with a diagram holds the theme, so after a change of theme, the comparison of the keys finds the blocks to draw again. Before, a map kept the theme of each article, and `prepare` widened the range of changed blocks to its diagrams. The selector costs 18 ms per update of `dense.md` (1 MB).
 - One handler of Esc: `closeSidebarOverlay` says whether the overlay of a narrow window was open, so the listener of `main.ts` is enough, and the one of `sidebar.ts` goes. With a menu open over the overlay, Esc now closes the menu only, not both. The check is `esc-overlay`.
 - `choice()` in `storage.ts` holds a choice of View options: its values, the stored one, and how it applies. The font, the width, the outline and the spellcheck use it. Vim keys and the theme do not, since each loads a file before it applies. Where the browser refuses to store a choice, it now applies until the next load; before, a click did nothing. The check is `view-choices`.
+- The new-file dialog stays open until the file exists: a `submit` listener cancels the close. Before, each Enter closed it, an error opened it again, and the code cleared `returnValue` so that Esc would not create the file. The check `new-file` passes before and after.
 
 ## Next
 

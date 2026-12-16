@@ -17,6 +17,7 @@ test("Copy content leaves out an image, and a file too large to show", () => {
   const file: FileView = {
     html: "",
     source: "# A\n",
+    id: "1-2",
     family: "markdown",
     modified: 0,
     size: 4,

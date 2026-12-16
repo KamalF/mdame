@@ -30,6 +30,8 @@ pub struct View {
     /// for an image, and over `RENDER_LIMIT`.
     pub source: Option<String>,
     pub family: Family,
+    /// What the file keeps when it moves: see `file_id`.
+    pub id: Option<String>,
     pub modified: u64,
     pub size: u64,
     pub too_large: bool,
@@ -71,6 +73,7 @@ pub fn view(dir: &Dir, path: &str) -> io::Result<View> {
         html,
         source,
         family,
+        id: file_id(dir, path),
         modified: modified_secs(&metadata).unwrap_or(0),
         size,
         too_large,
@@ -122,21 +125,23 @@ pub struct Source {
     /// Sent in the `ETag` header.
     #[serde(skip)]
     pub version: String,
+    pub id: Option<String>,
     pub modified: u64,
 }
 
-/// The text of the file at `path`, for the editor. Over `limit` gives
+/// The text of the file at `path`, for the editor. Over `EDIT_LIMIT` gives
 /// `FileTooLarge`. A file that the editor may not open, or that is not
 /// UTF-8, gives `Unsupported`: a lossy load would corrupt the file on the
 /// next save.
-pub fn source(dir: &Dir, path: &str, limit: u64) -> io::Result<Source> {
+pub fn source(dir: &Dir, path: &str) -> io::Result<Source> {
     let (file, metadata, _) = open_editable(dir, path, OpenOptions::new().read(true))?;
-    let bytes = read_at_most(&file, limit)?;
+    let bytes = read_at_most(&file, EDIT_LIMIT)?;
     let version = version(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| not_text())?;
     Ok(Source {
         content,
         version,
+        id: file_id(dir, path),
         modified: modified_secs(&metadata).unwrap_or(0),
     })
 }
@@ -460,6 +465,17 @@ fn too_large() -> io::Error {
     io::Error::new(ErrorKind::FileTooLarge, "file too large")
 }
 
+/// What the file at `path` keeps when it moves: its inode number, with its
+/// birth time, since ext4 gives the number of a removed file to the next new
+/// one. `None` if the file system has no birth time. A link has an id of its
+/// own, since it moves without its target.
+pub fn file_id(dir: &Dir, path: &str) -> Option<String> {
+    let metadata = dir.symlink_metadata(path).ok()?;
+    let born = metadata.created().ok()?.into_std();
+    let born = born.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{}-{born}", metadata.ino()))
+}
+
 /// Unix seconds, or `None` where the OS gives no modified time.
 pub fn modified_secs(metadata: &Metadata) -> Option<u64> {
     let modified = metadata.modified().ok()?.into_std();
@@ -550,9 +566,7 @@ mod tests {
                 }
             });
             // Without the second open, about one in three fails.
-            let failed = (0..2000)
-                .filter_map(|_| source(&dir, "a.md", EDIT_LIMIT).err())
-                .next();
+            let failed = (0..2000).filter_map(|_| source(&dir, "a.md").err()).next();
             stop.store(true, Ordering::Relaxed);
             failed
         });

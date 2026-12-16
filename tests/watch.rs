@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use mdame::app::AppState;
+use mdame::document;
 use mdame::watch::{EVENT_CAPACITY, Event};
 use tokio::sync::broadcast::{self, Receiver};
 use tokio::time::timeout;
@@ -48,7 +49,11 @@ impl Watched {
         let mut events = Vec::new();
         let mut wait = FIRST_EVENT;
         while let Ok(event) = timeout(wait, self.events.recv()).await {
-            events.push(event.unwrap());
+            events.push(match event.unwrap() {
+                // It differs from run to run.
+                Event::Created { path, .. } => created(&path),
+                event => event,
+            });
             wait = QUIET;
         }
         events
@@ -101,7 +106,7 @@ fn same(events: &[Event], expected: &[Event]) -> bool {
             || cfg!(target_os = "macos")
                 && matches!(
                     (expected, event),
-                    (Event::Changed { path }, Event::Created { path: created }) if path == created
+                    (Event::Changed { path }, Event::Created { path: created, .. }) if path == created
                 )
     };
     events.len() == expected.len()
@@ -119,6 +124,7 @@ fn changed(path: &str) -> Event {
 fn created(path: &str) -> Event {
     Event::Created {
         path: path.to_owned(),
+        id: None,
     }
 }
 
@@ -267,6 +273,44 @@ async fn renames_are_paired() {
             ],
         ))
         .await;
+}
+
+/// On macOS, a rename comes as a removal and a creation, and the page pairs
+/// them by the id. A hard link, then a removal, gives the same two events
+/// on Linux.
+#[tokio::test]
+async fn a_moved_file_keeps_its_id() {
+    let mut watched = Watched::new(&[A]);
+    let dir = &watched.state.workspace.dir;
+    let before = document::view(dir, "a.md").unwrap().id;
+    assert!(before.is_some());
+    assert_eq!(document::source(dir, "a.md").unwrap().id, before);
+    let (old, new) = (watched.path("a.md"), watched.path("b.md"));
+    if cfg!(target_os = "macos") {
+        fs::rename(old, new).unwrap();
+    } else {
+        fs::hard_link(&old, new).unwrap();
+        fs::remove_file(old).unwrap();
+    }
+    let created = loop {
+        let event = timeout(FIRST_EVENT, watched.events.recv()).await;
+        if let Event::Created { path, id } = event.unwrap().unwrap() {
+            break (path, id);
+        }
+    };
+    assert_eq!(created, ("b.md".to_owned(), before));
+}
+
+#[test]
+fn a_file_saved_through_a_temporary_file_gets_another_id() {
+    let dir = common::tempdir();
+    let state = common::workspace(dir.path(), &[A]);
+    let id = |path| document::view(&state.workspace.dir, path).unwrap().id;
+    let before = id("a.md");
+    let temporary = dir.path().join("ws/a.md.tmp");
+    fs::write(&temporary, "# Saved\n").unwrap();
+    fs::rename(temporary, dir.path().join("ws/a.md")).unwrap();
+    assert_ne!(id("a.md"), before);
 }
 
 #[tokio::test]

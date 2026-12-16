@@ -7,9 +7,8 @@ export interface State {
   workspace: Workspace;
   /** The built-ins, then the user themes. */
   themes: string[];
-  /** `--read-only`: the routes that write, and the preview and the
-   * revisions of the editor, answer 403. The source answers 413 over
-   * 1 MB. */
+  /** `--read-only`: the routes that write, and those that only the editor
+   * asks, answer 403. */
   read_only: boolean;
   /** The keys of each action of the page. */
   keys: Bindings;
@@ -142,6 +141,8 @@ export async function send(
 export interface Source {
   content: string;
   version: string;
+  /** The same after a move of the file. */
+  id: string | null;
   modified: number;
 }
 

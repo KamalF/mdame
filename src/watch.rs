@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use cap_std::ambient_authority;
+use cap_std::fs::Dir;
 use notify_debouncer_full::notify::{
     self, PathOp, RecommendedWatcher, RecursiveMode, WatchPathConfig, WatcherKind,
     event::{CreateKind, DataChange, EventKind, EventKindMask, ModifyKind, RemoveKind, RenameMode},
@@ -12,6 +14,7 @@ use notify_debouncer_full::{DebounceEventResult, Debouncer, NoCache, new_debounc
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::document::file_id;
 use crate::tree;
 use crate::workspace::OWN_DIR;
 
@@ -30,11 +33,32 @@ type Debounced = Debouncer<RecommendedWatcher, NoCache>;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    Changed { path: String },
-    Created { path: String },
-    Removed { path: String },
-    Renamed { from: String, to: String },
+    Changed {
+        path: String,
+    },
+    Created {
+        path: String,
+        /// The `file_id` of the path. FSEvents never tells the side of a
+        /// rename: by the id, the page sees that its file moved here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    Removed {
+        path: String,
+    },
+    Renamed {
+        from: String,
+        to: String,
+    },
     Resync,
+}
+
+/// The id comes when the event is sent.
+fn created(path: impl Into<String>) -> Event {
+    Event::Created {
+        path: path.into(),
+        id: None,
+    }
 }
 
 /// Sends the events under `root` on `sender`, for as long as mdame runs. The
@@ -86,6 +110,8 @@ fn forward(
     folders.update(&mut debouncer, &[]);
     // A tab may have connected during the first walk, and missed changes.
     let _ = sender.send(Event::Resync);
+    // Not `std::fs`, which gives no birth time in a static build.
+    let dir = Dir::open_ambient_dir(&folders.root, ambient_authority()).ok();
     let mut renamed = Vec::new();
     for first in received {
         // A walk of a large workspace is slow: one walk serves every batch
@@ -101,7 +127,10 @@ fn forward(
         };
         let mut events = events(&folders, &batch, &found, watches_whole_trees());
         drop_echoes(&mut events, &mut renamed, Instant::now());
-        for event in events {
+        for mut event in events {
+            if let Event::Created { path, id } = &mut event {
+                *id = dir.as_ref().and_then(|dir| file_id(dir, path));
+            }
             // An error only means that no tab is connected.
             let _ = sender.send(event);
         }
@@ -358,7 +387,7 @@ fn events(
         };
         let event = match kind {
             EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
-                path(0).map(|path| Event::Created { path })
+                path(0).map(created)
             }
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 path(0).map(|path| Event::Removed { path })
@@ -367,7 +396,7 @@ fn events(
             // only one side.
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => match (path(0), path(1)) {
                 (Some(from), Some(to)) => Some(Event::Renamed { from, to }),
-                (None, Some(path)) => Some(Event::Created { path }),
+                (None, Some(path)) => Some(created(path)),
                 (Some(path), None) => Some(Event::Removed { path }),
                 (None, None) => None,
             },
@@ -396,7 +425,7 @@ fn events(
             .iter()
             .any(|folder| Path::new(&path).starts_with(folder))
         {
-            push(&mut events, Event::Created { path });
+            push(&mut events, created(path));
             if events.len() > BURST_THRESHOLD {
                 return vec![Event::Resync];
             }
@@ -441,7 +470,7 @@ fn push(events: &mut Vec<Event>, event: Event) {
         .find(|earlier| paths_of(earlier).iter().any(|path| paths.contains(path)));
     let created = matches!(
         (&event, last),
-        (Event::Changed { path }, Some(Event::Created { path: created })) if path == created
+        (Event::Changed { path }, Some(Event::Created { path: created, .. })) if path == created
     );
     if !created && last != Some(&event) {
         events.push(event);
@@ -450,7 +479,9 @@ fn push(events: &mut Vec<Event>, event: Event) {
 
 fn paths_of(event: &Event) -> Vec<&str> {
     match event {
-        Event::Created { path } | Event::Changed { path } | Event::Removed { path } => vec![path],
+        Event::Created { path, .. } | Event::Changed { path } | Event::Removed { path } => {
+            vec![path]
+        }
         Event::Renamed { from, to } => vec![from, to],
         Event::Resync => Vec::new(),
     }
@@ -690,14 +721,7 @@ mod tests {
         let found = [PathBuf::from("/ws/b/y.md")];
         assert_eq!(
             events(&folders, &[create("/ws/sub/x.md")], &found, false),
-            [
-                Event::Created {
-                    path: path("sub/x.md")
-                },
-                Event::Created {
-                    path: path("b/y.md")
-                },
-            ]
+            [created("sub/x.md"), created("b/y.md")]
         );
         assert_eq!(
             events(&folders, &[rename("/ws/old", "/ws/b")], &found, false),
@@ -714,7 +738,7 @@ mod tests {
             write("/ws/build/a.md"),
             rename("/ws/build/b.md", "/ws/b.md"),
         ];
-        assert_eq!(map(&batch), [Event::Created { path: path("b.md") }]);
+        assert_eq!(map(&batch), [created("b.md")]);
     }
 
     #[test]
@@ -729,9 +753,7 @@ mod tests {
             map(&batch),
             [
                 Event::Changed { path: path("a.md") },
-                Event::Created {
-                    path: path("notes")
-                },
+                created("notes"),
                 Event::Removed {
                     path: path("old.md")
                 },
@@ -760,13 +782,11 @@ mod tests {
         assert_eq!(
             map(&batch),
             [
-                Event::Created {
-                    path: path("in.md")
-                },
+                created("in.md"),
                 Event::Removed {
                     path: path("out.md")
                 },
-                Event::Created { path: path("c.md") },
+                created("c.md"),
                 Event::Removed { path: path("d.md") },
             ]
         );
@@ -779,7 +799,7 @@ mod tests {
             map(&batch),
             [
                 Event::Removed { path: path("a.md") },
-                Event::Created { path: path("a.md") },
+                created("a.md"),
                 Event::Removed { path: path("a.md") },
             ]
         );
@@ -790,10 +810,7 @@ mod tests {
         let batch = [remove("/ws/a.md"), create("/ws/a.md")];
         assert_eq!(
             map(&batch),
-            [
-                Event::Removed { path: path("a.md") },
-                Event::Created { path: path("a.md") },
-            ]
+            [Event::Removed { path: path("a.md") }, created("a.md")]
         );
     }
 
@@ -807,7 +824,7 @@ mod tests {
                     from: path("a.md"),
                     to: path("a.md~")
                 },
-                Event::Created { path: path("a.md") },
+                created("a.md"),
             ]
         );
     }
@@ -826,10 +843,7 @@ mod tests {
         for replacement in replacements {
             assert_eq!(
                 map(&[removed.clone(), replacement]),
-                [
-                    Event::Removed { path: path("docs") },
-                    Event::Created { path: path("docs") },
-                ]
+                [Event::Removed { path: path("docs") }, created("docs")]
             );
         }
     }
@@ -837,13 +851,7 @@ mod tests {
     #[test]
     fn change_after_create_is_not_sent() {
         let batch = [create("/ws/a.md"), create("/ws/b.md"), write("/ws/a.md")];
-        assert_eq!(
-            map(&batch),
-            [
-                Event::Created { path: path("a.md") },
-                Event::Created { path: path("b.md") },
-            ]
-        );
+        assert_eq!(map(&batch), [created("a.md"), created("b.md")]);
     }
 
     #[test]
@@ -903,9 +911,7 @@ mod tests {
             );
         }
         let here = |kind| on_fsevents(&[(kind, "here.md")]);
-        let created = [Event::Created {
-            path: path("here.md"),
-        }];
+        let created = [created("here.md")];
         let changed = [Event::Changed {
             path: path("here.md"),
         }];
@@ -925,19 +931,9 @@ mod tests {
             }]
         );
         let written = on_fsevents(&[(CREATE, "here.md"), (WRITE, "here.md")]);
-        assert_eq!(
-            written,
-            [Event::Created {
-                path: path("here.md")
-            }]
-        );
+        assert_eq!(written, [created("here.md")]);
         let created_again = on_fsevents(&[(REMOVE, "here.md"), (CREATE, "here.md")]);
-        assert_eq!(
-            created_again,
-            [Event::Created {
-                path: path("here.md")
-            }]
-        );
+        assert_eq!(created_again, [created("here.md")]);
         let renamed = on_fsevents(&[(RENAME, "gone.md"), (RENAME, "here.md")]);
         assert_eq!(
             renamed,
@@ -945,9 +941,7 @@ mod tests {
                 Event::Removed {
                     path: path("gone.md")
                 },
-                Event::Created {
-                    path: path("here.md")
-                }
+                created("here.md")
             ]
         );
     }

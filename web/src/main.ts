@@ -11,7 +11,6 @@ import { fontChoice } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
-import * as moves from "./moves.ts";
 import { copiedNote, selectionQuote } from "./quote.ts";
 import { reloadReason } from "./reload.ts";
 import { openSearch } from "./search.ts";
@@ -31,9 +30,6 @@ function loadEditor() {
   editorLoad ??= import("./editor.ts").then(
     (module) => {
       module.onClose(stopEditing);
-      module.onGone((path, base) =>
-        pairing.gone(editorFollower, path, (found) => found.version === base),
-      );
       return (editor = module);
     },
     (error) => {
@@ -86,6 +82,10 @@ function showStatus(state: State) {
   );
 }
 
+/** The file that the view or the editor loaded last, also once it is gone
+ * from disk: it may come back at another path. */
+let loadedFile: live.Loaded | undefined;
+
 /** The last word count, which stays on screen while a live update counts
  * again. */
 let counted: { path: string; label: string | null } | undefined;
@@ -96,6 +96,7 @@ function showWords(words: HTMLElement, label: string | null) {
 }
 
 function showFileStatus(path: string, file: view.FileView) {
+  loadedFile = { path, id: file.id };
   const name = document.createElement("span");
   name.textContent = path;
   const modified = document.createElement("span");
@@ -138,6 +139,7 @@ function showFileStatus(path: string, file: view.FileView) {
 }
 
 function showEditStatus(state: EditorState) {
+  loadedFile = state;
   const name = document.createElement("span");
   name.textContent = state.path;
   const dot = document.createElement("span");
@@ -321,51 +323,14 @@ function refreshContent(path: string) {
 }
 
 let contentTimer: ReturnType<typeof setTimeout> | undefined;
-/** One of the events of the coming render removed the open file, or a
- * folder that holds it. */
-let removedSoon = false;
 
 /** A save often arrives as several events in one batch: they share one
  * render. */
-function refreshContentSoon(path: string, removed: boolean) {
+function refreshContentSoon(path: string) {
   clearTimeout(contentTimer);
-  removedSoon ||= removed;
   contentTimer = setTimeout(() => {
-    const gone = removedSoon;
-    removedSoon = false;
-    if (path !== sidebar.pathFromUrl(location.pathname)) return;
-    if (gone) refreshOrFollow(path);
-    else refreshContent(path);
+    if (path === sidebar.pathFromUrl(location.pathname)) refreshContent(path);
   }, 50);
-}
-
-/** On macOS, a rename comes as a removal and a creation. */
-const pairing = new moves.Moves((path) => exists(view.rawUrl(path)));
-
-const shownFollower: moves.Follower = {
-  path: () => sidebar.pathFromUrl(location.pathname),
-  follow: showMoved,
-};
-
-const editorFollower: moves.Follower = {
-  path: editedPath,
-  follow: (from, to) => {
-    moveEditor(from, to);
-    checkDiskSoon();
-  },
-};
-
-/** After a removal of the open file: if it is gone, and one new file holds
- * the text on screen, the view follows it there, as after a rename. */
-async function refreshOrFollow(path: string) {
-  const source = view.shownPath() === path ? view.shownFile()?.source : null;
-  // A file with no source is an image, or too large to compare.
-  if (typeof source !== "string" || (await exists(view.rawUrl(path)))) {
-    refreshContent(path);
-    return;
-  }
-  const followed = await pairing.gone(shownFollower, path, (found) => found.content === source);
-  if (!followed && path === sidebar.pathFromUrl(location.pathname)) refreshContent(path);
 }
 
 let diskTimer: ReturnType<typeof setTimeout> | undefined;
@@ -447,9 +412,10 @@ function moveEditor(from: string, to: string) {
   editor?.rename(to);
 }
 
-function onEvent(event: live.LiveEvent) {
+function onEvent(sent: live.LiveEvent) {
   // Until the state check after a reconnection: it refetches everything.
   if (isHeld()) return;
+  const event = live.asRename(sent, loadedFile);
   changes.apply(event, route().path);
   changesStatus.update(changes.paths);
   const current = sidebar.pathFromUrl(location.pathname);
@@ -459,7 +425,6 @@ function onEvent(event: live.LiveEvent) {
     return;
   }
   if (reaction.tree) refreshTree();
-  pairing.take(event);
   view.refreshImages(content);
   const edited = editedPath();
   const editedTo = edited === null ? null : live.movedTo(event, edited);
@@ -470,7 +435,7 @@ function onEvent(event: live.LiveEvent) {
   if (edited !== null && editedTo !== null) followEditor(edited, editedTo);
   else if (checked !== null && live.concerns(event, checked)) checkDiskSoon();
   if (reaction.followTo) follow(reaction.followTo);
-  else if (reaction.refresh && current) refreshContentSoon(current, event.type === "removed");
+  else if (reaction.refresh && current) refreshContentSoon(current);
 }
 
 function go(url: string) {

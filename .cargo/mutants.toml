@@ -13,7 +13,7 @@ exclude_re = [
     # On Linux it is false: the FSEvents branch runs on macOS only.
     "replace watches_whole_trees -> bool with false",
     # Watches every folder again on each walk: slower, with the same watches.
-    "watch.rs:\\d+:30: replace && with \\|\\| in Folders::update",
+    "watch.rs:\\d+:33: replace && with \\|\\| in Folders::update",
     # The second walk closes a race between the walk and the watch: a test
     # needs that timing.
     "watch.rs:\\d+:16: delete ! in Folders::update",

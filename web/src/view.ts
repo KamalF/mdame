@@ -100,7 +100,7 @@ export function viewHref(href: string): string {
   return "/view/" + href.slice("/raw/".length);
 }
 
-/** The last file that `showFile` asked for, with its `line`. */
+/** The file that `showFile` loads, with its `line`, until it shows. */
 let opening: { path: string; line?: number } | undefined;
 
 /** Shows the rendered file in `el`, and returns its `/api/file` answer, or
@@ -128,6 +128,7 @@ export async function showFile(
   const file = await fetchFile(el, path, signal);
   if (!file) return null;
   shown = { path, file };
+  opening = undefined;
   onScreen = { path, source: file.source };
   // Now, not with the bars: a change on disk while the diagrams draw would
   // become the version last seen.

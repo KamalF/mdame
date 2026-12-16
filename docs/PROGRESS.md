@@ -1471,7 +1471,7 @@ Result, 16 December 2026: without the tests, `src/` goes from 5,044 to 4,393 lin
 
 ## Next
 
-1. Kamal runs the checks on the Mac, with the runbook `~/dev/claude/runbooks/2026-12-16-mdame-m15-mac.md`. Then he pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the release runbook.
+1. Kamal pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the release runbook. He has no Mac at hand on 16 December 2026, so the macOS runner of CI runs the Rust tests there, and nobody checks 0.3.0 by hand in Safari before the release. When he has the Mac again, he runs `~/dev/claude/runbooks/2026-12-16-mdame-m15-mac.md`. Instead of Safari, a script ran the page checks of that runbook with the release binary in WebKitGTK 2.54.3, on Linux: 28 of 28 pass. They cover a live update, a moved file in the view and in the editor, undo, the save, `q` with the real clipboard, the edge of the sidebar, Vim keys and the handoff. They do not cover the ⌘ key or the clipboard of macOS. The text stays in place in a live update only if the browser has scroll anchoring. Safari has it from version 27. With `overflow-anchor: none` in WebKitGTK, two paragraphs above still move the text by 78 px, as in 0.2.3.
 2. The Show HN.
 
 ## Open points

@@ -66,6 +66,8 @@ impl Instance {
     /// has the address as its name: the bind of the port proves that no
     /// other mdame uses it.
     pub fn new(state_dir: &Path, addr: SocketAddr, root: &Dir) -> Result<Instance, String> {
+        // Both: who can write in the state folder can replace `instances`.
+        private_folder(state_dir)?;
         let dir = state_dir.join(INSTANCES);
         private_folder(&dir)?;
         // Those of the mdame that had this address before.

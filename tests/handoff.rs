@@ -286,3 +286,15 @@ fn only_a_command_that_asks_for_no_server_of_its_own_hands_off() {
         assert!(Args::try_parse_from(&line).is_err(), "{flag:?}");
     }
 }
+
+/// Another account could put a folder of its own in place of `instances`,
+/// and read the codes there.
+#[test]
+fn a_start_closes_the_state_folder_to_other_accounts() {
+    let dir = common::tempdir();
+    let state = common::workspace(dir.path(), &[]);
+    chmod(dir.path(), 0o777);
+    let _instance = Instance::new(dir.path(), state.addr, &state.workspace.dir).unwrap();
+    let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}

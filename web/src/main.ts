@@ -18,7 +18,6 @@ import { openSearch } from "./search.ts";
 import { openHelp } from "./shortcuts.ts";
 import * as sidebar from "./sidebar.ts";
 import * as theme from "./theme.ts";
-import { viewTopLine } from "./topline.ts";
 import * as view from "./view.ts";
 import { widthChoice } from "./width.ts";
 import { articleWords, PER_MINUTE, wordLabel } from "./words.ts";
@@ -233,8 +232,8 @@ function showRoute(opening: Opening = {}) {
   }
 }
 
-/** The line at the top of the editor that closed last, 0 at the top of its
- * text: the view of its file starts there. */
+/** The line at the top of the editor that closed last: the view of its
+ * file starts there. */
 let closedAt: { path: string; line: number } | null = null;
 
 /** Closes the editor and keeps its top line for the view. It also
@@ -260,7 +259,7 @@ async function mayLeaveEditor(): Promise<boolean> {
 let editingFromView = false;
 
 function startEditing(path: string, withRevisions = false) {
-  const line = view.shownPath() === path ? viewTopLine(content) : undefined;
+  const line = view.shownPath() === path ? view.topLine(content) : undefined;
   history.pushState(null, "", editUrl(path));
   editingFromView = true;
   showRoute({ revisions: withRevisions, line });

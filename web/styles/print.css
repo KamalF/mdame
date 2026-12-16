@@ -32,6 +32,11 @@
     display: none;
   }
 
+  /* The editor behind the panes of side by side can be longer than them. */
+  .mdame-split.side-by-side .mdame-editor > .cm-editor {
+    display: none !important;
+  }
+
   /* CodeMirror sizes the line numbers on screen, before the page sets the
      width. On paper they would miss their lines, and could cut the last
      line. */

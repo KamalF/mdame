@@ -1,3 +1,5 @@
+import { isShown } from "./shown.ts";
+
 /** A point that both panes share: a source line, and the preview's
  * offset in pixels where the block from that line starts. */
 export interface Anchor {
@@ -41,4 +43,22 @@ export function lineToTop(table: Anchor[], line: number): number {
 /** The source line, fractional, that the preview shows at offset `top`. */
 export function topToLine(table: Anchor[], top: number): number {
   return interpolate(table, top, "top", "line");
+}
+
+/** The anchors of the article in `pane`, for a source of `lines` lines. */
+export function anchorsOf(pane: HTMLElement, lines: number): Anchor[] {
+  const origin = pane.getBoundingClientRect().top - pane.scrollTop;
+  const blocks: Anchor[] = [];
+  let last = 0;
+  for (const el of pane.querySelectorAll<HTMLElement>("[data-sourcepos]")) {
+    const line = parseInt(el.dataset.sourcepos!);
+    // The line comes first, since it needs no layout: most elements, such
+    // as the cells of a table, are on the line of the one before. The
+    // content of a closed <details> may keep a box, laid out as if the
+    // block were open: its top would be an anchor out of order.
+    if (line <= last || !isShown(el)) continue;
+    blocks.push({ line, top: el.getBoundingClientRect().top - origin });
+    last = line;
+  }
+  return anchorTable(blocks, lines, pane.scrollHeight);
 }

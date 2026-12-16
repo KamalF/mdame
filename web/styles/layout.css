@@ -37,6 +37,7 @@
 }
 
 .mdame-editor {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 0 0 calc(var(--split) * 100%);
@@ -66,9 +67,13 @@
 }
 
 /* Side by side: two read-only panes in place of the editor, which keeps
-   the inline diff for the counts and the restore. */
+   the inline diff for the counts and the restore. Not `display: none`,
+   which would lose its scroll position. CodeMirror sets its position with
+   `!important` too. */
 .mdame-split.side-by-side .mdame-editor > .cm-editor {
-  display: none !important;
+  position: absolute !important;
+  visibility: hidden;
+  inset: 0;
 }
 
 .mdame-side {

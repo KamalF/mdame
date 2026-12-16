@@ -39,6 +39,9 @@
 - On macOS, when another program renames the open file, the tab and the editor
   follow it. The editor keeps your unsaved edits and the undo history.
 - The `info/exclude` of a git submodule now applies.
+- On Linux, a `.gitignore` change that hides many folders no longer stops the
+  live updates for a while. With 15,000 folders, 6,600 of them hidden, the next
+  change showed after 44 s, and now shows after 0.2 s.
 - The content of a closed `<details>` no longer moves the editor's preview,
   the highlight of the outline or the change bars, as if the block were open.
 - In a short window, the shortcut help opens at its top, not at its end.
@@ -88,8 +91,8 @@
 - On Linux, live updates no longer follow a link that replaced a folder: a
   link to a mount that does not answer cannot block them. This covers only
   the folder that became the link, not the folders below it: mdame still
-  watches these through the link until its next walk of the folders drops
-  them, and such a mount can block live updates meanwhile.
+  watches these through the link until its next walk of the folders, and such
+  a mount can block live updates meanwhile.
 - mdame opens the token file once, without following a link, and checks that
   same file. As with a file that others can read, it refuses a token file of
   another account, a link and a FIFO: the token then lasts one run, with a

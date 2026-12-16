@@ -1421,6 +1421,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - The watcher keeps the inotify watches of the folders that a `.gitignore` change hides, and gives notify all the new watches in one call. On 15,051 folders, of which the change hides 6,622, the next event came after 45 s, and comes after 0.2 s; the first walk and its watches take 0.7 s, not 1.1 s. Decision: the hidden folders keep their watches, at the cost of the CPU of their events, since a new debouncer in place of the old one would need a `resync` of the tabs.
 - The watcher runs as long as mdame. It stopped when it was dropped, for the workspace picker, which is gone since milestone 8. Its thread now owns the debouncer, and the tests wait for its first `resync`. The route tests no longer start a watcher. `with_follow_symlinks(false)` is gone: in notify 9.0.0, inotify reads it for recursive watches only, and mdame has none, and FSEvents never reads it.
 - `document.rs` checks the size of a file in one place, `read_at_most`, so the save and the revisions refuse a file that is too large before they read it, as the view did. The search takes the flat list of files from `tree::files`: it built the nested tree, then flattened it.
+- Six tests that repeated another one go. The refused paths of the editor become one matrix in `tests/routes.rs`, which also covers the two routes of the revisions. Without either of the two checks of `open_editable`, it fails.
 
 ## Next
 
@@ -1490,7 +1491,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - A save that writes nothing still opens the file for writing, so inotify reports `IN_CLOSE_WRITE`.
   - A text full of control characters escapes past the 32 MB body limit.
   - `history::snapshot` keeps a branch for paths with no extension, which the editor's routes refuse.
-  - Tests: five permission tests fail as root; `tests/source.rs` and `tests/save.rs` repeat one table.
+  - Tests: five permission tests fail as root.
 - Development only: `/assets` sends an `ETag` but no `Cache-Control`, so after a rebuild Chrome may reuse its cached `main.js` for one page load without asking the server. This misled one browser check in milestone 6. Release builds are not affected, since their files change only with the binary.
 - Backup branches, to delete once they are no longer needed: `backup/before-typescript` and `backup/m4-viewing-before-typescript` (the JavaScript history, before the rewrite of 18 October 2026), `backup/m4-before-dist-fix`, `backup/m6-before-import-fixup`, and `backup/m6-before-history-rewrite` (milestone 6 before its review commits were regrouped, 25 October 2026).
 - `mise run dev -- -v`: argument passing to mdame not checked yet.

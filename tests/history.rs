@@ -174,14 +174,7 @@ async fn history_view_opens_no_fifo_and_follows_no_link() {
     let files: [(&str, &[u8]); 2] = [("a.md", b"# A\n"), (".mdame/history/a.md/1000.md", b"")];
     common::workspace(dir.path(), &files);
     let folder = dir.path().join("ws/.mdame/history/a.md");
-    let fifo = folder.join("1001.md");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
+    common::mkfifo(&folder.join("1001.md"));
     symlink("1000.md", folder.join("1002.md")).unwrap();
     // The link first: a FIFO opened by mistake would hang the test.
     for id in ["1002.md", "1001.md"] {

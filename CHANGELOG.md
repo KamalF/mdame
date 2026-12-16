@@ -96,8 +96,7 @@
 - On Linux, live updates no longer follow a link that replaced a folder: a
   link to a mount that does not answer cannot block them. This covers only
   the folder that became the link, not the folders below it: mdame still
-  watches these through the link until its next walk of the folders, and such
-  a mount can block live updates meanwhile.
+  watches these through the link, and such a mount can block live updates.
 - mdame opens the token file once, without following a link, and checks that
   same file. As with a file that others can read, it refuses a token file of
   another account, a link and a FIFO: the token then lasts one run, with a

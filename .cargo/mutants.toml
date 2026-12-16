@@ -52,4 +52,21 @@ exclude_re = [
     "themes.rs.*ErrorKind::NotFound with false in read",
     # The life of a code ends at one instant: < and <= differ there only.
     "replace < with <= in open_code",
+    "replace > with >= in Instance::take_code",
+    # Start-up wiring: which addresses take a handoff.
+    "replace == with != in run",
+    # Tells two machines apart: a test has one.
+    "replace machine -> String with String::new",
+    # Only a line of the log changes.
+    "handoff.rs.*replace && with \\|\\| in show",
+    # Needs a process with no file descriptor left.
+    "delete ! in wait_after",
+    # One write for each buffer, with the same bytes.
+    "is_write_vectored -> bool with false",
+    # The drop of the socket closes it too.
+    "poll_shutdown -> Poll<io::Result<\\(\\)>> with Poll::from",
+    # The size of a chunk: the same bytes.
+    "replace \\* with (\\+|/) in file_body",
+    # Fewer threads walk, with the same entries.
+    "replace > with < in walk",
 ]

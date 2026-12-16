@@ -1458,6 +1458,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 1: a request with 1,800 values of `c` made mdame open 1,800 files while every other request waited. mdame now looks up the first value only.
 - Review, round 1: a Restore that the server refused could look saved, when its text was the last one that the editor saved. A later write by an agent then replaced it, Ctrl+S did nothing, and Esc asked nothing. A refused save now counts as unsaved edits until a save lands or Reload. The check `restore-refused` failed before the fix.
 - Review, round 1: when a `resync` came within 50 ms of the rename of the open file, the page dropped the rename, and said that the file was deleted. It now applies each event of the batch, then fetches everything. The check `resync-rename` failed before the fix.
+- `cargo mutants` on the Rust code of the milestone, 16 December 2026: 328 mutants, 216 caught, 13 timeouts, 88 unviable, 11 missed. One of these showed a gap: the test of the ignore file over 16 KiB now also covers a cut one byte earlier. `.cargo/mutants.toml` gives the reason for the others.
 
 ## Next
 

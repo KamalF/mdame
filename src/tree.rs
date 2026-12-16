@@ -580,17 +580,18 @@ mod tests {
     #[test]
     fn the_lines_of_an_ignore_file_count_up_to_16_kib() {
         let root = crate::workspace::tempdir();
-        // The cut leaves `late` of the last line, which must not count.
+        // The cut leaves `lat` or `late` of the last line, which must not
+        // count.
         let blank = "\n".repeat(MAX_IGNORE_FILE as usize - 12);
         let text = format!("early.md\n{blank}late.md\n");
         fs::write(root.path().join(".gitignore"), text).unwrap();
-        for file in ["early.md", "late.md", "late/a.md"] {
+        for file in ["early.md", "late.md", "lat/a.md", "late/a.md"] {
             write(root.path(), file, 1);
         }
 
         assert_eq!(
             tree_paths(&walk(root.path())),
-            ["", "late", "late/a.md", "late.md"]
+            ["", "lat", "lat/a.md", "late", "late/a.md", "late.md"]
         );
     }
 

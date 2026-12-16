@@ -11,12 +11,12 @@ import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
 import { FIRST, formatKeys } from "./format.ts";
 import { pasteImages } from "./paste.ts";
 import * as preview from "./preview.ts";
+import { setupResize } from "./resize.ts";
 import * as revisions from "./revisions.ts";
 import { type Anchor, anchorTable, lineToTop, topToLine } from "./scrollsync.ts";
 import { type Queue, serial } from "./serial.ts";
 import { isShown } from "./shown.ts";
 import { spellcheck } from "./spellcheck.ts";
-import { setupSplit } from "./split.ts";
 import { load, store } from "./storage.ts";
 import { onVimFailure, setVimCommands, vimApplied, vimMode } from "./vim.ts";
 import { editorClosed, lastSeen, message } from "./view.ts";
@@ -218,7 +218,17 @@ export async function mount(
   previewOn = load("mdame:preview", previewOn);
   split.classList.toggle("preview-hidden", !previewOn);
   split.append(host, divider, previewPane);
-  setupSplit(split, divider);
+  setupResize(split, divider, {
+    label: "Editor width",
+    key: "mdame:split",
+    min: 0.2,
+    max: 0.8,
+    initial: 0.5,
+    step: 0.05,
+    scale: 100,
+    sizeAt: (x, width) => x / width,
+    apply: (fraction) => split.style.setProperty("--split", String(fraction)),
+  });
   el.replaceChildren(split);
   // The file may have lost lines since the view showed it.
   const line = opening.line === undefined ? 0 : Math.min(opening.line, view.state.doc.lines);

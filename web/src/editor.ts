@@ -50,13 +50,14 @@ interface Open {
   base: string;
   /** As in `Source`. */
   id: string | null;
+  /** The text of `base`. */
   saved: EditorView["state"]["doc"];
   /** The file is gone from disk: the text is in no file, so leaving asks
    * first. */
   gone: boolean;
-  /** The server refused the last save, since the file changed on disk: the
-   * text is unsaved, also if it is `saved` again, as after a Restore. */
-  refused: boolean;
+  /** A Restore put the text here, and its save has not landed: it is
+   * unsaved, also if it is `saved`, since the disk can hold another text. */
+  restored: boolean;
   modified: number;
   /** The file's own line break: CodeMirror's text uses `\n` only. */
   lineBreak: string;
@@ -250,7 +251,7 @@ export async function mount(
     id: source.id,
     saved: view.state.doc,
     gone: false,
-    refused: false,
+    restored: false,
     modified: source.modified,
     lineBreak: lineBreakOf(source.content),
     queue: serial(reportError),
@@ -428,7 +429,7 @@ export function openPath(): string | null {
 }
 
 export function isDirty(): boolean {
-  return open !== null && (open.gone || open.refused || !open.view.state.doc.eq(open.saved));
+  return open !== null && (open.gone || open.restored || !open.view.state.doc.eq(open.saved));
 }
 
 export function focus() {
@@ -491,7 +492,7 @@ function write(current: Open) {
       current.base = etagOf(response);
       current.saved = doc;
       current.gone = false;
-      current.refused = false;
+      current.restored = false;
       current.modified = saved.modified;
       current.error = null;
       current.pasteError = null;
@@ -502,10 +503,8 @@ function write(current: Open) {
     } catch (error) {
       const { code, message } = error as ApiError;
       // The file changed or went away on disk: the notice tells which.
-      if (code === "precondition_failed") {
-        current.refused = true;
-        await compare(current);
-      } else current.error = message;
+      if (code === "precondition_failed") await compare(current, true);
+      else current.error = message;
     }
     if (open === current) report();
   });
@@ -515,6 +514,7 @@ function write(current: Open) {
  * and saves it: Ctrl+Z brings back the text from before, unsaved edits too. */
 function restore(current: Open, content: string) {
   replaceText(current, content);
+  current.restored = true;
   write(current);
 }
 
@@ -526,10 +526,11 @@ export function checkDisk() {
 }
 
 function check(current: Open) {
-  current.queue("check", () => compare(current));
+  current.queue("check", () => compare(current, false));
 }
 
-async function compare(current: Open) {
+/** `refused`: the server refused a save with 412 just before. */
+async function compare(current: Open, refused: boolean) {
   const path = current.path;
   let disk: Source | null = null;
   try {
@@ -548,11 +549,13 @@ async function compare(current: Open) {
   const reaction = reactToDisk(disk?.version, current.base, isDirty());
   if (disk && reaction === "reload") reload(current, disk);
   setNotice(current, reaction === "notice" ? diskNotice(current, disk) : null);
-  // The same text came back on disk, by a rename for example: no notice,
-  // but the save did not happen.
-  if (current.refused && reaction === "ignore") {
-    current.refused = false;
-    if (isDirty()) current.error = "Save again: the file was replaced on disk during the save.";
+  if (reaction === "ignore") {
+    current.restored = false;
+    // The same text came back on disk, by a rename for example: no notice,
+    // but the save did not happen.
+    if (refused && isDirty()) {
+      current.error = "Save again: the file was replaced on disk during the save.";
+    }
   }
   // A save from another tab adds a revision.
   revisions.refresh();
@@ -573,7 +576,7 @@ function reload(current: Open, disk: Source) {
   replaceText(current, disk.content);
   current.base = disk.version;
   current.saved = current.view.state.doc;
-  current.refused = false;
+  current.restored = false;
   current.modified = disk.modified;
   report();
 }
@@ -612,6 +615,7 @@ function diskNotice(current: Open, disk: Source | null): HTMLElement {
     );
     overwrite.addEventListener("click", () => {
       current.base = disk.version;
+      current.saved = current.view.state.toText(disk.content);
       write(current);
       current.view.focus();
     });

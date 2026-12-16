@@ -1462,6 +1462,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 2: a panic during a visit of the walk left the other threads waiting, so no tree, search or live update came until a restart. The walker of the `ignore` crate ended that request only. `Busy` now counts the visit down on drop. A test makes a walk panic.
 - A folder with `.jj` and no `.git` no longer counts as a repository, as in git: the `.gitignore` files of the repository above it apply there.
 - Review, round 2: Esc about 0.2 s after Ctrl+S showed the top of the file, since the event of the save reached the view while it loaded, and the view then loaded again without the line of the editor. The batch of events had made this more likely. A file that still loads now keeps its line. The check `esc-after-save` failed before the fix.
+- Review, round 2: `q` copied a range such as `9-5`, with no line, when the selection ended in a footnote whose source is above. The quote now ends at the lowest line of the selection, and no longer at the line of its last character.
 
 ## Next
 

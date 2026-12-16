@@ -43,10 +43,11 @@ function breaks(text: string): number {
 }
 
 /**
- * The lines of the first and the last selected character that is not white
- * space, or null if there is none: a line break at either end of the
- * selection, as after a triple click or in a drag that starts right of the
- * end of a line, is not text of a line.
+ * The lines from the first selected character that is not white space to
+ * the lowest one, or null if there is none: a line break at either end of
+ * the selection, as after a triple click or in a drag that starts right of
+ * the end of a line, is not text of a line. The text of a footnote comes
+ * last in the article, so the lowest character may not be the last one.
  *
  * Between two known lines, each line break of the text is one of the
  * source. If the text lost some, as those in a raw HTML tag, the count ends
@@ -56,20 +57,22 @@ function breaks(text: string): number {
 export function selectedLines(steps: Step[]): Block | null {
   let found = null as Block | null;
   let line = 0;
-  /** The last selected character comes after the last known line. */
-  let counting = false;
+  /** The line of the last selected character, if it comes after the last
+   * known line. */
+  let last: number | null = null;
   for (const step of steps) {
     if (typeof step === "number") {
-      if (found && counting) found.end += Math.max(0, step - line);
-      counting = false;
+      if (found && last !== null) found.end = Math.max(found.end, last + step - line);
+      last = null;
       line = step;
       continue;
     }
     const { text, selected, lines } = step;
     if (selected && text.trim() !== "") {
       const start = lines?.start ?? line + breaks(text.slice(0, text.search(/\S/)));
-      found = { start: found?.start ?? start, end: lines?.end ?? line + breaks(text.trimEnd()) };
-      counting = !lines;
+      const end = lines?.end ?? line + breaks(text.trimEnd());
+      found = { start: found?.start ?? start, end: Math.max(found?.end ?? end, end) };
+      last = lines ? null : end;
     }
     line += breaks(text);
   }

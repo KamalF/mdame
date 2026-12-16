@@ -63,9 +63,14 @@ fn read_token(path: &Path) -> io::Result<String> {
     Ok(token)
 }
 
-/// A token, or an open code: 32 hex digits.
+/// A token, or an open code: 32 hex digits, in lower case as `hex` writes
+/// them. A disk that ignores case would take another spelling of a code for
+/// the same file.
 pub(crate) fn is_token(text: &str) -> bool {
-    text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Opens a file of the state folder: a regular file of this account that

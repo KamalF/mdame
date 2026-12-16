@@ -1453,6 +1453,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - The checks `move-*` now move the files with a hard link and a removal, which give the events of macOS. Three of them asserted the rule by text: `move-view-created-first` becomes `move-view-link-and-copy`, `move-view-large-candidate` becomes `move-view-large`, and `move-view-folder` moves its folder. New: `move-view-any-file`, `move-editor-changed`.
 - The page reacts once to the events that arrive together. Three timers merged a part of the reactions to each event, and the rest ran for each event: with 5 images on screen, 60 new files made the page ask for images 305 times, and now 5 times. `follow` and `followEditor` become one function. The page follows a rename 50 ms later than before. The check `live-batch` failed before the change.
 - The README said that Kamal read the code of each commit, and that a manual checklist closed each milestone. Neither is true for milestone 15, so it now says how 0.3.0 was made and tested.
+- Review, round 1: on a disk that ignores case, as on macOS, the code of a handoff also opened in upper case, and mdame then did not see that the code was used twice. `is_token` now takes lower case only.
 
 ## Next
 

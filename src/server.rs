@@ -86,7 +86,7 @@ async fn guard(
             (next.run(req).await, cookie)
         }
         Admission::Redirect { location, cookie } => {
-            (Redirect::temporary(&location).into_response(), cookie)
+            (Redirect::temporary(&location).into_response(), Some(cookie))
         }
     };
     if let Some(cookie) = set_cookie {
@@ -103,7 +103,7 @@ enum Admission {
     },
     Redirect {
         location: String,
-        cookie: Option<String>,
+        cookie: String,
     },
 }
 
@@ -171,10 +171,7 @@ fn admit(app: &AppState, req: &Request) -> Result<Admission, ApiError> {
         Code::Fresh => {
             // Absolute: a path that starts with `//` would name another host.
             let location = format!("http://{host}{}", req.uri().path());
-            return Ok(Admission::Redirect {
-                location,
-                cookie: Some(cookie),
-            });
+            return Ok(Admission::Redirect { location, cookie });
         }
         Code::Absent => {}
     }

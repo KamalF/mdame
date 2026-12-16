@@ -94,8 +94,7 @@ function stepsOf(article: HTMLElement, range: Range): Step[] {
       const to = node === range.endContainer ? range.endOffset : node.length;
       const selected = inside || node === range.startContainer;
       inside = selected && node !== range.endContainer;
-      // White space between two blocks is not of the source.
-      if (!known || (node.data.trim() === "" && !node.parentElement!.closest("pre"))) return;
+      if (!known) return;
       steps.push(
         { text: node.data.slice(0, from), selected: false },
         { text: node.data.slice(from, to), selected, lines: whole },

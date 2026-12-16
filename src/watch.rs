@@ -113,7 +113,7 @@ fn forward(
         let mut debouncer = debouncer.lock().unwrap_or_else(PoisonError::into_inner);
         Some(folders.update(&mut debouncer, batch))
     };
-    // Here, not in `start`: watching 15,000 folders one by one takes 0.8 s.
+    // Here, not in `start`: watching 15,000 folders takes 0.3 s.
     if update(&mut folders, &[]).is_none() {
         return;
     }
@@ -299,49 +299,38 @@ impl Folders {
 }
 
 /// Watches the folders of `new` that `old` lacks, or all of them, and
-/// leaves out of `new` those that are gone. Gives whether it watched any.
+/// leaves out of `new` those that are gone. Gives whether there were any.
+///
+/// A folder that `new` lacks, as one that a `.gitignore` now hides, keeps its
+/// watch: notify-debouncer-full takes 37 s to drop 5,000 watches, and
+/// `Folders::relative` drops its events.
 fn watch_folders(
     debouncer: &mut Debounced,
     old: &HashSet<PathBuf>,
     new: &mut HashSet<PathBuf>,
     all: bool,
 ) -> bool {
-    // notify has dropped the watch of a folder deleted or moved away, and
-    // each call waits for its thread, busy with the events of the removal.
-    for hidden in old
-        .difference(new)
-        .filter(|folder| folder.symlink_metadata().is_ok())
-    {
-        let _ = debouncer.unwatch(hidden);
-    }
-    let added: Vec<PathBuf> = if all {
-        new.iter().cloned().collect()
-    } else {
-        new.difference(old).cloned().collect()
-    };
-    let mut watched = false;
-    for folder in added {
-        let watch = PathOp::Watch(folder.clone(), folder_watch());
-        match debouncer
-            .update_paths([watch])
-            .map_err(|error| error.source)
-        {
-            Ok(()) => watched = true,
+    let mut left: Vec<PathOp> = new
+        .iter()
+        .filter(|folder| all || !old.contains(*folder))
+        .map(|folder| PathOp::Watch(folder.clone(), folder_watch()))
+        .collect();
+    let any = !left.is_empty();
+    while let Err(error) = debouncer.update_paths(left) {
+        let folder = error.origin.map(PathOp::into_path).unwrap_or_default();
+        if vanished(&error.source) {
             // Watched if it comes back.
-            Err(error) if vanished(&error) => {
-                new.remove(&folder);
-            }
+            new.remove(&folder);
+        } else if denied(&error.source) {
             // Left in `new`, so that the warning is not repeated.
-            Err(error) if denied(&error) => {
-                tracing::warn!("not watched: {}", folder.display());
-            }
-            Err(error) => {
-                tracing::warn!("live updates miss some folders: {error}");
-                break;
-            }
+            tracing::warn!("not watched: {}", folder.display());
+        } else {
+            tracing::warn!("live updates miss some folders: {}", error.source);
+            break;
         }
+        left = error.remaining;
     }
-    watched
+    any
 }
 
 /// A link that replaced a folder since the walk is watched as a link, not

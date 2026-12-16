@@ -390,7 +390,7 @@ export function toggleRevisions() {
   current.split.classList.add("diff-mode");
   const actions = {
     close: closeRevisions,
-    restore: (id: string, content: string) => restore(current, id, content),
+    restore: (content: string) => restore(current, content),
     saved: () => current.saved,
     lastSeen: () => lastSeen(current.path),
     look,
@@ -508,32 +508,11 @@ function write(current: Open) {
   });
 }
 
-/** Writes the entry `id` of the list over the file, then takes its text as
- * Reload does: Ctrl+Z brings back the text from before, unsaved edits too. */
-function restore(current: Open, id: string, content: string) {
-  // Per entry: the queue drops a waiting task asked for again.
-  current.queue(`restore ${id}`, async () => {
-    try {
-      const { method, url, body, headers } = revisions.restoreRequest(
-        current.path,
-        id,
-        content,
-        current.base,
-      );
-      const response = await send(method, url, body, headers);
-      const restored: { modified: number } = await response.json();
-      if (open !== current) return;
-      reload(current, { content, version: etagOf(response), modified: restored.modified });
-      setNotice(current, null);
-      current.error = null;
-    } catch (error) {
-      current.error = (error as ApiError).message;
-    }
-    if (open !== current) return;
-    // The text from before the restore is now the newest revision.
-    revisions.refresh();
-    report();
-  });
+/** Puts `content`, the text of a revision, in the editor as Reload does,
+ * and saves it: Ctrl+Z brings back the text from before, unsaved edits too. */
+function restore(current: Open, content: string) {
+  replaceText(current, content);
+  write(current);
 }
 
 /** Compares the file on disk with the editor's text, after an event about it. */
@@ -570,7 +549,9 @@ async function compare(current: Open, refused: boolean) {
   // The file moved meanwhile: the move asks for a check of its new path.
   if (open !== current || current.path !== path) return;
   current.gone = disk === null;
-  const reaction = reactToDisk(disk?.version, current.base, isDirty());
+  // A refused save counts as unsaved edits. Restore can save the text that
+  // the editor loaded: a silent reload would then drop the restore.
+  const reaction = reactToDisk(disk?.version, current.base, refused || isDirty());
   if (disk && reaction === "reload") reload(current, disk);
   setNotice(current, reaction === "notice" ? diskNotice(current, disk) : null);
   // The same text came back on disk, by a rename for example: no notice,
@@ -583,17 +564,21 @@ async function compare(current: Open, refused: boolean) {
   report();
 }
 
-/** Ctrl+Z undoes the reload alone, which brings back the unsaved edits. */
-function reload(current: Open, disk: Source) {
+/** Ctrl+Z undoes this change alone, which brings back the unsaved edits. */
+function replaceText(current: Open, content: string) {
   const { view } = current;
   view.dispatch({
-    changes: reloadChanges(view.state.doc.toString(), disk.content),
+    changes: reloadChanges(view.state.doc.toString(), content),
     annotations: isolateHistory.of("full"),
   });
+  current.lineBreak = lineBreakOf(content);
+}
+
+function reload(current: Open, disk: Source) {
+  replaceText(current, disk.content);
   current.base = disk.version;
-  current.saved = view.state.doc;
+  current.saved = current.view.state.doc;
   current.modified = disk.modified;
-  current.lineBreak = lineBreakOf(disk.content);
   report();
 }
 

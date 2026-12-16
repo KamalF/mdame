@@ -31,6 +31,8 @@
   file.
 - With the revisions side by side, the notice of a change on disk shows above
   the two panes, which stay on screen.
+- If the file changed on disk during your edits, Restore only puts the revision
+  in the editor, and Overwrite then saves it.
 - `mdame --help` names the default port and address.
 - When mdame restarts on the folder of a tab with another version, with or
   without `--read-only`, or with other keys, the tab reloads.

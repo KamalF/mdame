@@ -606,25 +606,6 @@ fn save_error(path: &str, error: SaveError) -> ApiError {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RestoreRequest {
-    path: String,
-    id: String,
-}
-
-async fn restore(
-    State(app): State<Arc<AppState>>,
-    body: Result<Json<RestoreRequest>, JsonRejection>,
-) -> Result<impl IntoResponse, ApiError> {
-    let Json(RestoreRequest { path, id }) = body?;
-    let keep = app.config.snapshots_per_file();
-    let write =
-        move |dir: &Dir, path: &str| document::restore(dir, || history::root(dir), keep, path, &id);
-    let restored = on_file(app, path, save_error, write).await?;
-    Ok(([(header::ETAG, etag(&restored.version))], Json(restored)))
-}
-
 /// The version that a save's `If-Match` names. Any other form than one
 /// strong `ETag`, such as `*` or a list on one line or several, names no
 /// version, so the save is refused as stale.
@@ -799,7 +780,6 @@ pub fn router(app_state: Arc<AppState>) -> Router {
         .route("/api/source", get(source))
         .route("/api/history", get(revisions))
         .route("/api/history/view", get(revision))
-        .route("/api/history/restore", post(restore))
         .route(
             "/api/render",
             post(render).layer(DefaultBodyLimit::max(4 * EDIT_LIMIT as usize)),

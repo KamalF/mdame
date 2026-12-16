@@ -29,34 +29,13 @@ export function entries(revisions: Revision[], seen: string | undefined, onDisk:
   return [{ id: LAST_SEEN, time: null, size }, ...revisions];
 }
 
-/** The request that writes the entry `id`, whose text is `content`, over
- * the file at `path`. A revision's restore needs no `If-Match`. "Last
- * seen" is a normal save from `base`, the version that the editor holds:
- * an agent that writes the file again meanwhile makes it fail. */
-export function restoreRequest(
-  path: string,
-  id: string,
-  content: string,
-  base: string,
-): { method: string; url: string; body: unknown; headers: Record<string, string> } {
-  if (id === LAST_SEEN) {
-    return {
-      method: "PUT",
-      url: `/api/file?path=${encodeURIComponent(path)}`,
-      body: { content },
-      headers: { "If-Match": base },
-    };
-  }
-  return { method: "POST", url: "/api/history/restore", body: { path, id }, headers: {} };
-}
-
 /** The editor's merge view: empty outside diff mode. */
 export const diffMode = new Compartment();
 
 export interface Actions {
   close: () => void;
-  /** Writes the entry `id`, whose text is `content`, over the file. */
-  restore: (id: string, content: string) => void;
+  /** Puts `content` in the editor, and saves it. */
+  restore: (content: string) => void;
   /** The text on disk, as the editor last loaded or saved it. */
   saved: () => Text;
   /** The version that the change bars compare with, if the view showed
@@ -145,7 +124,7 @@ export function show(view: EditorView, path: string, actions: Actions): HTMLElem
   };
   // The revision on screen, not the one that is loading.
   restore.addEventListener("click", () => {
-    if (current.compared) actions.restore(current.compared.id, current.compared.content);
+    if (current.compared) actions.restore(current.compared.content);
   });
   shown = current;
   refresh();

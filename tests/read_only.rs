@@ -49,12 +49,6 @@ async fn each_route_that_writes_refuses_and_writes_nothing() {
             ("content-type", "image/png"),
             "png".to_owned(),
         ),
-        (
-            Method::POST,
-            "/api/history/restore",
-            JSON,
-            json!({ "path": "a.md", "id": "1.md" }).to_string(),
-        ),
     ];
     for (method, uri, content_type, body) in cases {
         let headers = [HOST, content_type, ("if-match", &if_match)];

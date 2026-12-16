@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::os::fd::AsFd;
@@ -47,7 +46,6 @@ pub fn view(dir: &Dir, path: &str) -> io::Result<View> {
     let size = metadata.len();
     let source = match family {
         Family::Image => None,
-        _ if size > RENDER_LIMIT => None,
         _ => match read_at_most(&file, RENDER_LIMIT) {
             Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
             Err(error) if error.kind() == ErrorKind::FileTooLarge => None,
@@ -93,8 +91,12 @@ pub fn preview(path: &str, text: &str) -> io::Result<String> {
     Ok(render::file(family, path, text))
 }
 
+fn unsupported(why: &'static str) -> io::Error {
+    io::Error::new(ErrorKind::Unsupported, why)
+}
+
 fn not_viewable() -> io::Error {
-    io::Error::new(ErrorKind::Unsupported, "not a viewable file")
+    unsupported("not a viewable file")
 }
 
 pub struct Raw {
@@ -129,9 +131,6 @@ pub struct Source {
 /// next save.
 pub fn source(dir: &Dir, path: &str, limit: u64) -> io::Result<Source> {
     let (file, metadata, _) = open_editable(dir, path, OpenOptions::new().read(true))?;
-    if metadata.len() > limit {
-        return Err(too_large());
-    }
     let bytes = read_at_most(&file, limit)?;
     let version = version(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| not_text())?;
@@ -145,10 +144,7 @@ pub fn source(dir: &Dir, path: &str, limit: u64) -> io::Result<Source> {
 /// The text of the file at `path`, for the search. Over `RENDER_LIMIT`
 /// gives `FileTooLarge`, and a file that is not UTF-8 gives `Unsupported`.
 pub fn text(dir: &Dir, path: &str) -> io::Result<String> {
-    let (file, metadata) = open_file(dir, path, OpenOptions::new().read(true))?;
-    if metadata.len() > RENDER_LIMIT {
-        return Err(too_large());
-    }
+    let (file, _) = open_file(dir, path, OpenOptions::new().read(true))?;
     String::from_utf8(read_at_most(&file, RENDER_LIMIT)?).map_err(|_| not_text())
 }
 
@@ -310,10 +306,7 @@ fn new_file_folder<'a>(
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     // `Path` drops a last `.`: the checks would see the folder's name.
     if matches!(name, "" | "." | "..") {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "the path must end with a file name",
-        ));
+        return Err(unsupported("the path must end with a file name"));
     }
     let folder = match folder {
         "" => dir.try_clone()?,
@@ -359,23 +352,20 @@ const IMAGE_NUMBERS: usize = 100;
 
 /// An image goes where the tree shows it: never in a hidden folder.
 fn image_name(path: &Path) -> io::Result<()> {
-    let family = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(Family::of);
-    if family != Some(Family::Image) {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "not a type of image that mdame shows",
-        ));
+    if family_of(path) != Some(Family::Image) {
+        return Err(unsupported("not a type of image that mdame shows"));
     }
     if is_hidden(path) {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
+        return Err(unsupported(
             "mdame saves no hidden image, and no image in a hidden folder",
         ));
     }
     Ok(())
+}
+
+/// From the name alone: the root's path may not be UTF-8.
+fn family_of(path: &Path) -> Option<Family> {
+    Family::of(path.file_name()?.to_str()?)
 }
 
 fn saved(version: String, file: &File) -> io::Result<Saved> {
@@ -439,33 +429,22 @@ fn outside() -> io::Error {
 /// `~/.claude`, the rules of hidden folders apply to every file.
 fn editable_name(path: &Path) -> io::Result<()> {
     if in_git_or_mdame(path) {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "mdame does not edit files in .git or .mdame",
-        ));
+        return Err(unsupported("mdame does not edit files in .git or .mdame"));
     }
-    // From the name alone: the root's path may not be UTF-8.
-    let family = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(Family::of);
+    let family = family_of(path);
     if family != Some(Family::Markdown) && is_hidden(path) {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
+        return Err(unsupported(
             "a hidden file, or a file in a hidden folder, must be markdown",
         ));
     }
     if matches!(family, None | Some(Family::Image)) {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "not a type of text file that mdame edits",
-        ));
+        return Err(unsupported("not a type of text file that mdame edits"));
     }
     Ok(())
 }
 
 fn not_text() -> io::Error {
-    io::Error::new(ErrorKind::Unsupported, "not a UTF-8 text file")
+    unsupported("not a UTF-8 text file")
 }
 
 /// The type is checked before the open too, so that mdame opens no FIFO
@@ -478,10 +457,13 @@ fn open_file(dir: &Dir, path: &str, options: &OpenOptions) -> io::Result<(File, 
     open_regular(dir, path, options)
 }
 
-/// The file can grow after its size was checked: read one byte more than
-/// `limit` at most, and refuse it then.
+/// Over `limit` gives `FileTooLarge`.
 fn read_at_most(file: &File, limit: u64) -> io::Result<Vec<u8>> {
+    if file.metadata()?.len() > limit {
+        return Err(too_large());
+    }
     let mut bytes = Vec::new();
+    // The file can grow after the check of its size.
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(too_large());
@@ -629,6 +611,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_root_whose_path_is_not_utf8_edits_its_files() {
+        use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         let tmp = crate::workspace::tempdir();
         let root = tmp.path().join(OsStr::from_bytes(b"caf\xe9"));

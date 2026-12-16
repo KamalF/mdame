@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::document;
 use crate::render::Family;
-use crate::tree::{self, Kind, Node};
+use crate::tree;
 use crate::workspace::Workspace;
 
 const MAX_FILES: usize = 50;
@@ -46,23 +46,21 @@ pub struct Line {
 /// The files that the tree shows and hold `phrase`, newest first. The case
 /// counts only if `phrase` has an uppercase letter, as in `rg -S`.
 pub fn search(workspace: &Workspace, phrase: &str) -> Results {
-    let mut files = Vec::new();
-    collect(tree::build(workspace), &mut files);
-    files.sort_by(|a, b| {
-        b.modified
-            .cmp(&a.modified)
-            .then_with(|| a.path.cmp(&b.path))
+    let mut files = tree::files(workspace);
+    files.sort_by(|(a_path, a), (b_path, b)| {
+        let newest_first = b.modified.cmp(&a.modified);
+        newest_first.then_with(|| a_path.cmp(b_path))
     });
     let mut results = Results {
         files: Vec::new(),
         more: false,
     };
-    for file in files {
-        if file.family == Some(Family::Image) {
+    for (path, file) in files {
+        if file.family == Family::Image {
             continue;
         }
         // Too large, not UTF-8, or gone since the walk.
-        let Ok(text) = document::text(&workspace.dir, &file.path) else {
+        let Ok(text) = document::text(&workspace.dir, &path) else {
             continue;
         };
         let Some((lines, more)) = matching_lines(&text, phrase) else {
@@ -73,24 +71,13 @@ pub fn search(workspace: &Workspace, phrase: &str) -> Results {
             break;
         }
         results.files.push(FileMatches {
-            path: file.path,
+            path,
             modified: file.modified,
             lines,
             more,
         });
     }
     results
-}
-
-fn collect(node: Node, files: &mut Vec<Node>) {
-    match node.kind {
-        Kind::File => files.push(node),
-        Kind::Dir => {
-            for child in node.children {
-                collect(child, files);
-            }
-        }
-    }
 }
 
 /// The first `MAX_MATCHES` lines of `text` that hold `phrase`, each with

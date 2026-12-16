@@ -38,20 +38,23 @@ pub struct Node {
 /// The viewable files of the workspace, by folder. Folders with no viewable
 /// file are left out.
 pub fn build(workspace: &Workspace) -> Node {
-    let root = &workspace.root;
-    let hidden_root = is_hidden(root);
-    let found = walk(root, |path, _| {
-        // Paths that are not UTF-8 could not be asked for again by the page.
-        let relative = path.to_str()?;
-        let file = viewable_file(&workspace.dir, hidden_root, relative)?;
-        Some((relative.to_owned(), file))
-    });
     let mut top = Folder::default();
-    for (relative, file) in found {
-        let parts: Vec<&str> = relative.split('/').collect();
+    for (path, file) in files(workspace) {
+        let parts: Vec<&str> = path.split('/').collect();
         top.insert(&parts, file);
     }
     top.into_node(String::new(), String::new())
+}
+
+/// The viewable files of the workspace, each with its path, in no order.
+pub fn files(workspace: &Workspace) -> Vec<(String, File)> {
+    let hidden_root = is_hidden(&workspace.root);
+    walk(&workspace.root, |path, _| {
+        // Paths that are not UTF-8 could not be asked for again by the page.
+        let path = path.to_str()?;
+        let file = viewable_file(&workspace.dir, hidden_root, path)?;
+        Some((path.to_owned(), file))
+    })
 }
 
 /// On 15,000 folders, 4 threads walk in 0.19 s, and 12 in 0.12 s. But each
@@ -332,9 +335,9 @@ fn viewable_file(dir: &Dir, hidden_root: bool, relative: &str) -> Option<File> {
     })
 }
 
-struct File {
-    family: Family,
-    modified: u64,
+pub struct File {
+    pub family: Family,
+    pub modified: u64,
 }
 
 #[derive(Default)]

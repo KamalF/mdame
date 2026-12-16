@@ -1431,6 +1431,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - A start, and a theft, drop the codes that wait for that mdame, as for the codes in memory.
   - The file holds the boot id of the machine, for a home folder that two machines share over NFS. Not tested on NFS.
   - Checked with the release binary, with a state folder of its own: 107 checks on paths, hosts, several servers, a stopped or killed mdame, the token file and the state folder in each bad state, a root that moved, 16 commands and 4 starts at once. Also two network namespaces with one state folder, and a `flock` that fails. A handoff takes 5 ms, as before.
+- The divider of the editor uses the resize handle of the sidebar: `resize.ts` takes the place of `split.ts` and of its copy in `sidebar.ts`. So the divider cancels `mousedown` too: a drag selects no text without the class `is-resizing`, and the focus stays in the editor, where 0.2.3 moved it to the divider. The stored sizes keep their keys and their units. The check is `split-drag`.
 
 ## Next
 
@@ -1487,7 +1488,6 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - From the review of milestone 6, for later:
   - Above about 55,000 distinct lines, or a changed middle of 160,000 lines, the silent reload replaces the whole text and the cursor jumps. A patience diff would lift the limit.
   - The editor uses the markdown language for every file family.
-  - `split.ts` copies the sidebar's resize handle and its CSS.
   - The check after our own save downloads the whole file to compare its `ETag`. `If-None-Match` and a 304 would skip the body.
 - Nits deferred by the review of milestone 6:
   - Ctrl+B and Ctrl+I: a marker next to a backslash is escaped; Ctrl+I strips the stars inside a code span; between `**a**` and `**b**`, Ctrl+B merges them. Neither undoes itself when a `*` is inside the selection or right next to it.

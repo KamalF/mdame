@@ -3,6 +3,7 @@ import { Latest, send, whileBusy } from "./api.ts";
 import { copyButton } from "./copy.ts";
 import { fileIcon, icon, iconButton } from "./icons.ts";
 import { firstKey, hint, isPlainClick, shouldHandle } from "./keys.ts";
+import { setupResize } from "./resize.ts";
 import { load, store } from "./storage.ts";
 
 /** A node of `/api/tree`. `modified` is in Unix seconds; for a folder, its newest file. */
@@ -668,14 +669,6 @@ function label(text: string) {
   return span;
 }
 
-export const MIN_WIDTH = 180;
-export const MAX_WIDTH = 480;
-const DEFAULT_WIDTH = 260;
-
-export function clampWidth(width: number): number {
-  return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));
-}
-
 let toggle = () => {};
 let show = () => {};
 let closeOverlay = () => {};
@@ -709,54 +702,17 @@ interface LayoutElements {
 
 export function setupLayout({ frame, nav, handle, backdrop, button }: LayoutElements) {
   const narrow = matchMedia("(max-width: 899px)");
-  let width = MIN_WIDTH;
-
-  function setWidth(next: number) {
-    width = clampWidth(next);
+  setupResize(frame, handle, {
+    label: "Sidebar width",
+    key: "mdame:sidebar-width",
+    min: 180,
+    max: 480,
+    initial: 260,
+    step: 16,
+    sizeAt: (x) => Math.round(x),
     // The sidebar's own width: a custom property on the frame would
     // restyle the whole page at each move of a drag.
-    nav.style.width = `${width}px`;
-    handle.setAttribute("aria-valuenow", String(width));
-  }
-
-  handle.setAttribute("role", "separator");
-  handle.setAttribute("aria-orientation", "vertical");
-  handle.setAttribute("aria-label", "Sidebar width");
-  handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
-  handle.setAttribute("aria-valuemax", String(MAX_WIDTH));
-  handle.tabIndex = 0;
-  setWidth(Number(load("mdame:sidebar-width", DEFAULT_WIDTH)) || DEFAULT_WIDTH);
-
-  // The browser must not start a drag of its own: of the link of the row
-  // beside the handle, which would then drop into the editor.
-  handle.addEventListener("mousedown", (event) => event.preventDefault());
-
-  handle.addEventListener("pointerdown", (event) => {
-    // Capture keeps the moves coming while the pointer is over the content.
-    handle.setPointerCapture(event.pointerId);
-    const left = frame.getBoundingClientRect().left;
-    const move = (moved: PointerEvent) => setWidth(moved.clientX - left);
-    // Without it, the drag selects the text that the pointer passes over.
-    frame.classList.add("is-resizing");
-    handle.addEventListener("pointermove", move);
-    // Fires after pointerup and after pointercancel.
-    handle.addEventListener(
-      "lostpointercapture",
-      () => {
-        handle.removeEventListener("pointermove", move);
-        frame.classList.remove("is-resizing");
-        store("mdame:sidebar-width", width);
-      },
-      { once: true },
-    );
-  });
-
-  handle.addEventListener("keydown", (event) => {
-    const step = ({ ArrowLeft: -16, ArrowRight: 16 } as Record<string, number>)[event.key];
-    if (!step) return;
-    event.preventDefault();
-    setWidth(width + step);
-    store("mdame:sidebar-width", width);
+    apply: (width) => (nav.style.width = `${width}px`),
   });
 
   function isOpen() {

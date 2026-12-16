@@ -19,10 +19,6 @@
   touch-action: none;
 }
 
-.mdame-frame.is-resizing {
-  user-select: none;
-}
-
 .mdame-resize:hover,
 .mdame-resize:focus-visible {
   outline: 0;
@@ -38,10 +34,6 @@
 .mdame-split {
   display: flex;
   height: 100%;
-}
-
-.mdame-split.is-resizing {
-  user-select: none;
 }
 
 .mdame-editor {

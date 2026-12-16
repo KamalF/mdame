@@ -4,7 +4,6 @@ import { workspacePath } from "./arbitrary.ts";
 import {
   ancestors,
   arrowKey,
-  clampWidth,
   files,
   FILTER_LIMIT,
   filterFiles,
@@ -184,10 +183,4 @@ test("view URLs encode each part and keep the slashes", () => {
   fc.assert(fc.property(workspacePath, (path) => pathFromUrl(viewUrl(path)) === path));
   expect(pathFromUrl("/view/%E0")).toBe(null);
   expect(pathFromUrl("/")).toBe(null);
-});
-
-test("clampWidth keeps the sidebar between 180 and 480 px", () => {
-  expect(clampWidth(100)).toBe(180);
-  expect(clampWidth(300.6)).toBe(301);
-  expect(clampWidth(900)).toBe(480);
 });

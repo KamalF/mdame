@@ -551,8 +551,8 @@ async function compare(current: Open) {
   // The same text came back on disk, by a rename for example: no notice,
   // but the save did not happen.
   if (current.refused && reaction === "ignore") {
-    current.refused = !current.view.state.doc.eq(current.saved);
-    if (current.refused) current.error = "Save again: the file was replaced on disk during the save.";
+    current.refused = false;
+    if (isDirty()) current.error = "Save again: the file was replaced on disk during the save.";
   }
   // A save from another tab adds a revision.
   revisions.refresh();

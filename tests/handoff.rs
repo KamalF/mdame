@@ -99,13 +99,16 @@ async fn only_a_code_that_a_command_left_for_this_mdame_opens_and_only_for_its_l
         chmod(&path, 0o600);
     };
     let (soon, past) = (Duration::from_secs(60), Duration::from_secs(1));
-    let [good, other, old, never] = ["a", "b", "c", "d"].map(|digit| digit.repeat(32));
+    let [good, other, old, never, upper] = ["a", "b", "c", "d", "E"].map(|digit| digit.repeat(32));
     left(ADDR, &good, SystemTime::now() + soon);
     // Another mdame would not see that its code is used twice.
     left("127.0.0.1:4892", &other, SystemTime::now() + soon);
     left(ADDR, &old, SystemTime::now() - past);
     left(ADDR, "notes", SystemTime::now() + soon);
-    for code in [&other, &old, &never, "", "notes", "../token"] {
+    // Where the disk ignores case, as on macOS, it would also open the file
+    // of the code in lower case, and hide that the code is used twice.
+    left(ADDR, &upper, SystemTime::now() + soon);
+    for code in [&other, &old, &never, &upper, "", "notes", "../token"] {
         let response = send_to(&app, &format!("/?c={code}"), &[HOST]).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{code}");
     }

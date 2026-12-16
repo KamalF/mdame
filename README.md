@@ -98,22 +98,19 @@ only for an agent that runs without a sandbox: in a sandbox set up as below,
 
 Each request to mdame needs a token, so that other programs on your machine
 cannot change your files through it. An agent that can read the token can use
-it too. If your agent runs in a sandbox, deny it reads and writes of
-`~/.local/state/mdame/` (or `$XDG_STATE_HOME/mdame/`), which holds the token,
-and writes of the folders that lead to it, such as `~/.local`. An agent that
-can write there can get the token: a socket of its own in the state folder gets
-it from your next `mdame PATH`, and a token file of its own becomes the token
-at the next start. Also deny it reads of your browser's profile, whose cookies
-hold the token too, and give it a PID namespace of its own: the URL that mdame
-opens is on the command line of your browser for a moment, with a code that
-stands for the token. The sockets that `--reuse` uses are in the state folder,
-and a socket gives a code only to a command that sends the token: an agent in
-such a sandbox cannot use `--reuse`. Keep its `mdame` in the sandbox all the
-same, and do not approve a retry outside it: a `mdame` command that can read
-the token gives its caller a code in any URL that it prints, such as with
-`--no-open`, and the code gives the token. Only you may write in the folders
-that lead to the state folder: another account that can write in one can get
-the token, as for OpenSSH keys.
+it too. If your agent runs in a sandbox, deny it reads and writes of the whole
+folder `~/.local/state/mdame/` (or `$XDG_STATE_HOME/mdame/`), and writes of the
+folders that lead to it, such as `~/.local`. The folder holds the token, and the
+one-use codes that open a running mdame for `mdame PATH`: an agent that can read
+or write there can get the token. Also deny it reads of your browser's profile,
+whose cookies hold the token too, and give it a PID namespace of its own: the
+URL that mdame opens is on the command line of your browser for a moment, with a
+code that stands for the token. An agent in such a sandbox cannot use `--reuse`,
+which finds no running mdame. Keep its `mdame` in the sandbox all the same, and
+do not approve a retry outside it: there, a `mdame` command gives its caller a
+code in any URL that it prints, such as with `--no-open`, and the code gives the
+token. Only you may write in the folders that lead to the state folder: another
+account that can write in one can get the token, as for OpenSSH keys.
 
 ## Usage
 
@@ -128,13 +125,7 @@ lists the options.
 If a mdame runs already and serves `PATH`, `mdame PATH` opens a new tab on that
 mdame, then exits: no second server starts. A mdame serves its folder and each
 file in it, at any depth. A subfolder still gets a mdame of its own. With `-p`,
-`-H` or `--read-only`, mdame always starts a new server. A command hands off
-only to a mdame of the same user, and a mdame answers only the commands of
-that user: the system tells each one who runs the other. The command must
-also send the token: if it cannot read it, it starts a new mdame, and with
-`--reuse` it fails. If the token file no longer holds the token of a running
-mdame, such as after you deleted the file, that mdame refuses the command too:
-restart it.
+`-H` or `--read-only`, mdame always starts a new server.
 
 - It renders GitHub-flavoured markdown, with alerts, footnotes and Mermaid
   diagrams, and updates the page when a file changes on disk. Wide tables,

@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 
 use crate::config::{self, Config};
 use crate::error::io_message;
-use crate::handoff;
+use crate::handoff::{self, Instance};
 use crate::serve::{self, LIMITS};
 use crate::server;
 use crate::token::{kept_token, new_token};
@@ -106,6 +106,8 @@ pub struct AppState {
     /// Where the token is kept, on loopback, if the file and its folders
     /// passed their checks: a new one goes there too.
     pub token_file: Option<PathBuf>,
+    /// On 127.0.0.1 and ::1, where the commands hand paths to this mdame.
+    pub instance: Option<Instance>,
     pub config: Config,
     pub themes_dir: PathBuf,
     pub events: broadcast::Sender<Event>,
@@ -135,7 +137,7 @@ pub fn open_workspace(path: &Path, events: broadcast::Sender<Event>) -> io::Resu
 
 pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let state_dir = config::state_dir().ok_or("set HOME or XDG_STATE_HOME: no home folder")?;
-    if handoff::hand_off(&args, &state_dir).await? {
+    if handoff::hand_off(&args, &state_dir)? {
         return Ok(());
     }
     let config_dir = config::config_dir().ok_or("set HOME or XDG_CONFIG_HOME: no home folder")?;
@@ -160,6 +162,17 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let events = broadcast::channel(EVENT_CAPACITY).0;
     let workspace = open_workspace(&args.path, events.clone())
         .map_err(|error| format!("{}: {}", args.path.display(), io_message(&error)))?;
+    // Beyond loopback, as for the token, a run leaves nothing in the state
+    // folder: a share on the network takes no handoff.
+    let instance = if host == Ipv4Addr::LOCALHOST || host == Ipv6Addr::LOCALHOST {
+        Instance::new(&state_dir, addr, &workspace.dir)
+            .inspect_err(|reason| {
+                tracing::warn!("other mdame commands cannot open their files here: {reason}");
+            })
+            .ok()
+    } else {
+        None
+    };
     let (opened, printed) = (new_token()?, new_token()?);
     let state = Arc::new(AppState {
         addr,
@@ -173,18 +186,13 @@ pub async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             ],
         }),
         token_file,
+        instance,
         config,
         themes_dir: config_dir.join("themes"),
         events,
         read_only: args.read_only,
     });
 
-    // Beyond loopback, as for the token, a run leaves nothing in the state
-    // folder: a share on the network takes no handoff. A command opens a URL
-    // of 127.0.0.1 or ::1 only.
-    if host == Ipv4Addr::LOCALHOST || host == Ipv6Addr::LOCALHOST {
-        handoff::listen(&state_dir, state.clone());
-    }
     print_urls(addr, &printed, &token);
     if args.no_open {
         // The printed URL is enough.

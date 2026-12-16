@@ -27,9 +27,9 @@ const TOKEN: &str = "token";
 /// this user may write in them, as OpenSSH asks of the folders above
 /// `~/.ssh`. An account that can write in one can replace the state folder
 /// and get the token, as it could in 0.2.3. A token file that such an
-/// account puts there is its own: `token_of` refuses it.
+/// account puts there is its own: `check_private` refuses it.
 pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> {
-    let path = token_path(state_dir);
+    let path = state_dir.join(TOKEN);
     let failed = |error: io::Error| format!("{}: {}", path.display(), io_message(&error));
     match read_token(&path) {
         Ok(token) => return Ok((token, path)),
@@ -49,53 +49,47 @@ pub(crate) fn kept_token(state_dir: &Path) -> Result<(String, PathBuf), String> 
     Ok((token, path))
 }
 
-/// The path of the token file in the state folder `state_dir`.
-pub(crate) fn token_path(state_dir: &Path) -> PathBuf {
-    state_dir.join(TOKEN)
-}
-
 /// The token of the file at `path`, opened once: a check by path, then a
 /// read by path, could each find another file.
-pub(crate) fn read_token(path: &Path) -> io::Result<String> {
+fn read_token(path: &Path) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    // One byte past a token tells a longer file.
+    open_private(path)?.take(33).read_to_end(&mut bytes)?;
+    let token = String::from_utf8(bytes).unwrap_or_default();
+    if !is_token(&token) {
+        let text = "delete this file, then start mdame again: it holds no token";
+        return Err(io::Error::new(ErrorKind::InvalidData, text));
+    }
+    Ok(token)
+}
+
+/// A token, or an open code: 32 hex digits.
+pub(crate) fn is_token(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Opens a file of the state folder: a regular file of this account that
+/// no other account can read. An error says what to do with another file,
+/// then why.
+pub(crate) fn open_private(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         // A FIFO would block the open until a writer comes.
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
         .open(path)
         .map_err(|error| match error.raw_os_error() {
-            Some(code) if code == Errno::LOOP.raw_os_error() => refusal(
+            Some(code) if code == Errno::LOOP.raw_os_error() => io::Error::new(
                 ErrorKind::InvalidData,
-                "delete this link, then start mdame again",
-                "the token must be a file",
+                "delete this link, then start mdame again: the token must be a file",
             ),
             _ => error,
         })?;
-    token_of(file)
+    check_private(&file)?;
+    Ok(file)
 }
 
-/// A token file that `read_token` refuses: what to do with it, then why.
-/// A start prints both.
-#[derive(Debug, thiserror::Error)]
-#[error("{advice}: {why}")]
-struct Refusal {
-    advice: &'static str,
-    why: &'static str,
-}
-
-fn refusal(kind: ErrorKind, advice: &'static str, why: &'static str) -> io::Error {
-    io::Error::new(kind, Refusal { advice, why })
-}
-
-/// Why `read_token` refused the file, without what to do with it, if the
-/// `error` is such a refusal rather than an error of the OS.
-pub(crate) fn refused_because(error: &io::Error) -> Option<&'static str> {
-    let refusal = error.get_ref()?.downcast_ref::<Refusal>()?;
-    Some(refusal.why)
-}
-
-/// The token of the open `file`: a private regular file of this account.
-fn token_of(file: File) -> io::Result<String> {
-    let refused = |kind, advice, why| Err(refusal(kind, advice, why));
+fn check_private(file: &File) -> io::Result<()> {
+    let refused = |kind, text: &str| Err(io::Error::new(kind, text));
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         // Claude Code's sandbox on Linux puts `/dev/null` in place of a
@@ -104,41 +98,23 @@ fn token_of(file: File) -> io::Result<String> {
         return refused(
             ErrorKind::InvalidData,
             "if a sandbox did not put it in place of the token file, delete it, \
-             then start mdame again",
-            "it is not a file",
+             then start mdame again: it is not a file",
         );
     }
     if metadata.uid() != rustix::process::getuid().as_raw() {
         return refused(
             ErrorKind::PermissionDenied,
-            "delete this file, then start mdame again",
-            "it belongs to another account",
+            "delete this file, then start mdame again: it belongs to another account",
         );
     }
     if metadata.mode() & 0o077 != 0 {
         // Others may have read it already: only a new token is safe.
         return refused(
             ErrorKind::PermissionDenied,
-            "delete this file, then start mdame again",
-            "others can read it",
+            "delete this file, then start mdame again: others can read it",
         );
     }
-    let mut bytes = Vec::new();
-    // One byte past a token tells a longer file.
-    file.take(33).read_to_end(&mut bytes)?;
-    checked_token(String::from_utf8(bytes).unwrap_or_default())
-}
-
-fn checked_token(token: String) -> io::Result<String> {
-    if token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Ok(token)
-    } else {
-        Err(refusal(
-            ErrorKind::InvalidData,
-            "delete this file, then start mdame again",
-            "it holds no token",
-        ))
-    }
+    Ok(())
 }
 
 /// Writes `token` in full under another name, then `place`s it at `path`:
@@ -283,38 +259,6 @@ mod tests {
         assert!(error.ends_with(&format!(": {advice}")), "{error}");
     }
 
-    /// The handoff names why a check refused the file, without what to do
-    /// with it, and words an error of the OS itself. A sandbox may put
-    /// `/dev/null` in place of a token file that it denies.
-    #[test]
-    fn a_refusal_is_told_from_an_error_of_the_os() {
-        let dir = crate::workspace::tempdir();
-        let path = dir.path().join(TOKEN);
-        let missing = read_token(&path).unwrap_err();
-        assert_eq!(refused_because(&missing), None, "{missing}");
-
-        fs::write(&path, "secret").unwrap();
-        for (mode, why) in [(0o600, "it holds no token"), (0o644, "others can read it")] {
-            chmod(&path, mode);
-            let refused = read_token(&path).unwrap_err();
-            assert_eq!(refused_because(&refused), Some(why), "{mode:o}: {refused}");
-        }
-        let null = read_token(Path::new("/dev/null")).unwrap_err();
-        assert_eq!(refused_because(&null), Some("it is not a file"));
-        let elsewhere = dir.path().join("elsewhere");
-        fs::rename(&path, &elsewhere).unwrap();
-        symlink(&elsewhere, &path).unwrap();
-        let link = read_token(&path).unwrap_err();
-        assert_eq!(refused_because(&link), Some("the token must be a file"));
-
-        chmod(&elsewhere, 0o000);
-        // Root opens it anyway.
-        if fs::read(&elsewhere).is_err() {
-            let denied = read_token(&elsewhere).unwrap_err();
-            assert_eq!(refused_because(&denied), None, "{denied}");
-        }
-    }
-
     /// A folder above that others can write in keeps the token: see
     /// `kept_token`. With a umask of 002, `mkdir -p ~/.local/bin` leaves
     /// `~/.local` at 0775, and with a umask of 000 at 0777.
@@ -348,11 +292,12 @@ mod tests {
         let private = put(0o600);
         let file = File::open(&path).unwrap();
         put(0o644);
-        assert_eq!(token_of(file).unwrap(), private);
+        check_private(&file).unwrap();
+        assert_eq!(io::read_to_string(file).unwrap(), private);
 
         let file = File::open(&path).unwrap();
         put(0o600);
-        let error = token_of(file).unwrap_err();
+        let error = check_private(&file).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
 

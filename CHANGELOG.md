@@ -6,9 +6,8 @@
 
 - `mdame PATH`, where a running mdame already serves `PATH`, opens a new tab
   on that mdame, then exits: no second server starts. A mdame serves its
-  folder and each file in it, at any depth, and answers only the commands of
-  the same user that send its token. With `-p`, `-H` or `--read-only`, mdame
-  always starts a new server.
+  folder and each file in it, at any depth. With `-p`, `-H` or `--read-only`,
+  mdame always starts a new server.
 - `--reuse` fails if no running mdame serves `PATH`, so that an agent can show
   you a file without a server that outlives its command.
 - `--read-only` refuses every change to the files, and the page offers no
@@ -100,13 +99,12 @@
 - Only you may write in the folders that lead to the state folder, such as
   `~/.local`: an account that can write in one can get the token. This was
   already so in 0.2.3.
-- If your agent runs in a sandbox, deny it writes of the state folder and of
-  the folders that lead to it, as well as reads of the state folder. An agent
-  that can write there can get the token: a socket of its own gets it from
-  your next `mdame PATH`, and a token file of its own becomes the token at the
-  next start, as in 0.2.3. Keep its `mdame` in the sandbox too, where
-  `--reuse` fails: a `mdame` command that can read the token gives its caller
-  a code in any URL that it prints, and the code gives the token.
+- If your agent runs in a sandbox, deny it reads and writes of the whole state
+  folder, and writes of the folders that lead to it. An agent that can write
+  there can get the token, as in 0.2.3. The folder now also holds the one-use
+  codes of `mdame PATH`, and a code gives the token. Keep its `mdame` in the
+  sandbox too, where `--reuse` fails: outside it, a `mdame` command gives its
+  caller a code in any URL that it prints.
 
 ## 0.2.3 - 2026-11-19
 

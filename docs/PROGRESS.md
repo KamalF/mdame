@@ -1402,7 +1402,7 @@ Review loop, from 6 to 14 December 2026: one simplify pass, then 23 rounds of a 
 - Only the user may write in the folders that lead to the state folder: a precondition, as for OpenSSH, and not a check. An account that can write in one can get the token, as in 0.2.3.
 - `--read-only` hides Vim keys and Spellcheck in View options, since both act on the editor only.
 - `cp a.md b.md && rm a.md` makes the view of `a.md` follow `b.md`, as a rename would: the page cannot tell a copy and a removal from a move.
-- The quote of `q` holds a line more than the selection after a nested code block in a tight list item, and near raw HTML that spans lines.
+- The quote of `q` can hold a line more than the selection near raw HTML that spans lines.
 - `mise run dev` passes `-p 4891`, so that a running mdame does not take the handoff, and the dev server starts.
 - For Kamal to decide: `/raw` serves each regular file of the folder, also those that the tree hides, such as `.env`, `.git/config` and the snapshots in `.mdame/history/`, to anyone with the token. This is the behaviour from before milestone 15, so it stays for 0.3.0; the README and the spec now say what a share on the network exposes. See Open points.
 
@@ -1413,6 +1413,7 @@ Release (item 16): `Cargo.toml` says 0.3.0, and the section of 0.3.0 in `CHANGEL
 Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with the release binary, for a comparison of the performance with 0.2.3, and for an audit of the code: the same behaviour with less code. The tests found two defects that block the release, and the audit proposed simplifications as patches. Kamal decided that the fixes and the cleanup go into 0.3.0. The reports are in `target/review/audit/`, outside git.
 
 - Since round 18 of the review, each small file of `/raw` took 41 ms, not under 1 ms, and 60 images took 411 ms, not 4 ms: the body goes out in a write of its own after the headers, and the OS held it until the ACK of the client (Nagle's algorithm). `src/serve.rs` now turns that off. A test of 50 small files on one connection failed before the fix.
+- `q` froze the tab in a large file: 32 s at the end of `dense.md` (1 MB), and 0.9 s at the end of `changelog.md` (196 KB), in a release build in headless Chromium. The time grew with the square of the number of blocks. `quote.ts` now finds the lines in one walk of the article: 0.16 s and 0.02 s in the same check, with 120 fewer lines. In 36,000 random selections, the old and the new code gave the same lines. They can differ in a paragraph with raw HTML that spans lines. The text after a nested code block in a tight list item now gives its exact line.
 
 ## Next
 

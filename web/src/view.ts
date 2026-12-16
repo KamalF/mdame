@@ -132,7 +132,6 @@ export async function showFile(
   watchLayout(article);
   place();
   highlightAll(article);
-  themes.set(article, isDark());
   renderDiagrams(article).then(() => {
     if (signal.aborted) return;
     // A diagram above the `#…` target moves it once drawn.
@@ -196,20 +195,6 @@ export async function prepare(next: HTMLElement, shown?: HTMLElement): Promise<C
     end++;
   }
   const nodes = [...next.childNodes];
-  const dark = isDark();
-  if (shown && themes.get(shown) !== dark) {
-    // The diagrams on screen have the other theme: they change too.
-    const diagrams = nodes.flatMap((node, index) =>
-      node instanceof Element && (node.matches(DIAGRAM_BLOCKS) || node.querySelector(DIAGRAM_BLOCKS))
-        ? [index]
-        : [],
-    );
-    if (diagrams.length > 0) {
-      start = Math.min(start, diagrams[0]);
-      end = Math.min(end, nodes.length - 1 - diagrams.at(-1)!);
-    }
-  }
-  themes.set(next, dark);
   const changed = new Set<Node>(nodes.slice(start, nodes.length - end));
   const inChange = (element: Element) => {
     let node: Node = element;
@@ -255,7 +240,6 @@ export function morphInto(shown: HTMLElement, next: HTMLElement, { start, end }:
   const before = end > 0 ? old[old.length - end] : null;
   for (const added of newMiddle.slice(pairs)) shown.insertBefore(added, before);
   keys.set(shown, keysOf(next));
-  themes.set(shown, themes.get(next)!);
 }
 
 /** The keys of each article's top-level nodes, from the server's HTML:
@@ -263,10 +247,6 @@ export function morphInto(shown: HTMLElement, next: HTMLElement, { start, end }:
  * Each node on screen pairs with the node of the same index here: a
  * diagram replaces its code block, and a failed one wraps it. */
 const keys = new WeakMap<HTMLElement, string[]>();
-
-/** Whether each article's diagrams are dark: after a change of theme, the
- * next update draws them all again, so that they share one theme. */
-const themes = new WeakMap<HTMLElement, boolean>();
 
 /** A message is not from the server's HTML, and its nodes are their own
  * keys. */
@@ -282,10 +262,14 @@ function keysOf(article: HTMLElement): string[] {
 /** A node's HTML without the values of its line numbers, which an edit
  * above moves. The attribute of a line number stays, so that equal nodes
  * have the same elements to copy lines between. Inside tags only: a text
- * can hold the same words, but its `<` and `>` are escaped. */
+ * can hold the same words, but its `<` and `>` are escaped. The key of a
+ * diagram has the theme too: after a change of theme, the next update draws
+ * all the diagrams again, so that they share one theme. */
 function key(node: Node): string {
   if (!(node instanceof Element)) return `${node.nodeType} ${node.textContent ?? ""}`;
-  return node.outerHTML.replace(/( data-sourcepos)="[^"]*"(?=[^<>]*>)/g, "$1");
+  const html = node.outerHTML.replace(/( data-sourcepos)="[^"]*"(?=[^<>]*>)/g, "$1");
+  const diagram = node.matches(DIAGRAM_BLOCKS) || node.querySelector(DIAGRAM_BLOCKS);
+  return diagram && isDark() ? `dark ${html}` : html;
 }
 
 function withLines(node: Element): Element[] {

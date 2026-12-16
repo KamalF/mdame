@@ -9,11 +9,11 @@ import { copy } from "./copy.ts";
 import { highlightAll } from "./codehl.ts";
 import { DIAGRAM_BLOCKS, renderDiagrams } from "./diagrams.ts";
 import { iconButton } from "./icons.ts";
+import { layout, watchLayout } from "./layout.ts";
 import { scrolledTo, showOutline } from "./outline.ts";
 import { encodePath } from "./sidebar.ts";
 import { isDark } from "./stylesheets.ts";
 import { blockFor, showLine } from "./topline.ts";
-import { watchWide } from "./wide.ts";
 import { forgetWords } from "./words.ts";
 
 /** What `/api/file` answers. */
@@ -75,10 +75,11 @@ function bars(article: HTMLElement, path: string, file: FileView) {
   if (file.source === null) {
     clearBars(article);
     showOutline(article);
-    return;
+  } else {
+    const { marks, blocks } = drawBars(article, seen.baseline(path, file.source), file.source);
+    showOutline(article, marks, blocks);
   }
-  const { marks, blocks } = drawBars(article, seen.baseline(path, file.source), file.source);
-  showOutline(article, marks, blocks);
+  layout();
 }
 
 export function rawUrl(path: string): string {
@@ -124,11 +125,11 @@ export async function showFile(
   if (file.source !== null) seen.baseline(path, file.source);
   const article = articleFor(file.html);
   el.replaceChildren(article);
-  watchWide(article);
   el.scrollTop = 0;
   // Before the scroll: with Full, the outline narrows the column, and the
   // text wraps again. The dots come with the bars.
   showOutline(article);
+  watchLayout(article);
   place();
   highlightAll(article);
   themes.set(article, isDark());

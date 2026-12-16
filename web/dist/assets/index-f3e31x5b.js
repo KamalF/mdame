@@ -1,1 +1,0 @@
-import{et,zo,Fo,Uo,il}from"./main-mp1rsqfs.js";import"./main-vgm011j5.js";import"./main-j9m55vsy.js";import"./main-3tgy2g0m.js";export{il as javascript,et as javascriptLanguage,Fo as jsxLanguage,Uo as tsxLanguage,zo as typescriptLanguage};

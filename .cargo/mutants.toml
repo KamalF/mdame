@@ -22,10 +22,10 @@ exclude_re = [
     # Sends every class through the filter: the same names come out.
     "value.contains\\(\"mdame-\"\\) with true in no_app_names",
     # Any other read error comes back from the read after the link.
-    "app.rs.*ErrorKind::NotFound with false in kept_token",
+    "token.rs.*ErrorKind::NotFound with false in kept_token",
     # Needs a write error in a folder that private_folder just made
     # writable: a full disk.
-    "app.rs.*ErrorKind::AlreadyExists with true in kept_token",
+    "token.rs.*ErrorKind::AlreadyExists with true in kept_token",
     # The .gitignore of a .mdame made a moment before: AlreadyExists needs
     # a race, another error a full disk. The column keeps the guard of
     # create_dir_with, which a test catches.
@@ -44,14 +44,23 @@ exclude_re = [
     # A theme deleted between its is_file check and its read: a race.
     "themes.rs.*ErrorKind::NotFound with false in read",
     # The life of a code ends at one instant: < and <= differ there only.
-    "replace < with <= in open_code",
+    "replace < with <= in OpenCode::is_live",
     "replace > with >= in Instance::take_code",
     # Start-up wiring: which addresses take a handoff.
-    "replace == with != in run",
+    "app.rs.*replace (== with !=|\\|\\| with &&) in run",
     # Tells two machines apart: a test has one.
-    "replace machine -> String with String::new",
-    # Only a line of the log changes.
-    "handoff.rs.*replace && with \\|\\| in show",
+    "replace machine -> String with",
+    # These open the browser of the person who runs the mutation tests.
+    "handoff.rs.*(delete !|replace && with \\|\\|) in show",
+    "handoff.rs.*(replace \\|\\| with &&|166.*delete !) in hand_off",
+    # Only what the command prints.
+    "replace show with \\(\\)",
+    # Only which warning the terminal shows.
+    "replace <= with > in Reader::text",
+    # The kernel gives both fields, whatever mdame asks for.
+    "replace \\| with & in id_in",
+    # The time of the debounce, and a mask that matters over 100 folders.
+    "replace config -> notify_debouncer_full::Config",
     # Needs a process with no file descriptor left.
     "delete ! in wait_after",
     # One write for each buffer, with the same bytes.

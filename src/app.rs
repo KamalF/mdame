@@ -126,10 +126,9 @@ impl AppState {
 /// Opens `path` and watches it. Without the watcher, mdame still serves the
 /// files, with no live updates.
 pub fn open_workspace(path: &Path, events: broadcast::Sender<Event>) -> io::Result<Workspace> {
-    let mut workspace = Workspace::open(path)?;
-    match watch::start(&workspace.root, events) {
-        Ok(watcher) => workspace.watcher = Some(watcher),
-        Err(error) => tracing::warn!("live updates are off: {error}"),
+    let workspace = Workspace::open(path)?;
+    if let Err(error) = watch::start(&workspace.root, events) {
+        tracing::warn!("live updates are off: {error}");
     }
     Ok(workspace)
 }

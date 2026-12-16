@@ -7,8 +7,6 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, Metadata, OpenOptions, OpenOptionsExt};
 use rustix::fs::OFlags;
 
-use crate::watch::Watcher;
-
 /// mdame's own folder in the workspace: never shown, and its events are
 /// ignored.
 pub const OWN_DIR: &str = ".mdame";
@@ -103,8 +101,6 @@ pub struct Workspace {
     pub dir: Dir,
     /// The file to show first, when mdame was given a file.
     pub start: Option<String>,
-    /// Watches `root` as long as the workspace lives.
-    pub watcher: Option<Watcher>,
 }
 
 impl Workspace {
@@ -137,12 +133,7 @@ impl Workspace {
                 "mdame does not open a folder in .git or .mdame",
             ));
         }
-        Ok(Workspace {
-            root,
-            dir,
-            start,
-            watcher: None,
-        })
+        Ok(Workspace { root, dir, start })
     }
 }
 

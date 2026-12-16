@@ -3,7 +3,7 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use cap_std::fs::Dir;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -217,7 +217,7 @@ impl Reader {
 /// walk to walk. Empty, without the root either, if the root is gone or
 /// cannot be read.
 pub fn walk<T: Send>(root: &Path, keep: impl Fn(&Path, bool) -> Option<T> + Sync) -> Vec<T> {
-    let _walking = WALKING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _walking = lock(&WALKING);
     // A link that took the place of the root leads to another folder.
     if root.is_symlink() || root.read_dir().is_err() {
         return Vec::new();
@@ -281,22 +281,20 @@ pub fn walk<T: Send>(root: &Path, keep: impl Fn(&Path, bool) -> Option<T> + Sync
     std::thread::scope(|scope| {
         for _ in 0..WALK_THREADS {
             scope.spawn(|| {
-                let mut state = walk.lock().unwrap_or_else(PoisonError::into_inner);
                 loop {
-                    state = changed
-                        .wait_while(state, |walk| walk.left.is_empty() && walk.busy > 0)
+                    let mut state = changed
+                        .wait_while(lock(&walk), |walk| walk.left.is_empty() && walk.busy > 0)
                         .unwrap_or_else(PoisonError::into_inner);
                     let Some((folder, rules)) = state.left.pop() else {
                         break;
                     };
                     state.busy += 1;
                     drop(state);
+                    let _busy = Busy(&walk, &changed);
                     let (kept, left) = visit(&folder, &rules);
-                    state = walk.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut state = lock(&walk);
                     state.kept.extend(kept);
                     state.left.extend(left);
-                    state.busy -= 1;
-                    changed.notify_all();
                 }
             });
         }
@@ -312,6 +310,21 @@ struct Walk<T> {
     left: Vec<(PathBuf, Arc<Rules>)>,
     /// The threads that visit a folder now: each may find more folders.
     busy: usize,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Counts down `busy` at the end of a visit, also when the visit panics:
+/// the other threads, and then every later walk, would wait for ever.
+struct Busy<'a, T>(&'a Mutex<Walk<T>>, &'a Condvar);
+
+impl<T> Drop for Busy<'_, T> {
+    fn drop(&mut self) {
+        lock(self.0).busy -= 1;
+        self.1.notify_all();
+    }
 }
 
 /// The family and modified time of a viewable file, or `None` for
@@ -575,6 +588,28 @@ mod tests {
             fs::write(root.path().join(".git"), dot_git).unwrap();
             assert_eq!(tree_paths(&walk(root.path())), ["", "a.md"], "{gitdir}");
         }
+    }
+
+    #[test]
+    fn a_panic_ends_its_walk_and_not_the_next_one() {
+        let root = crate::workspace::tempdir();
+        write(root.path(), "a/b.md", 1);
+        let path = root.path().to_owned();
+        let (done, ended) = std::sync::mpsc::channel();
+        // Not joined: a walk that waits for a lost thread never ends.
+        std::thread::spawn(move || {
+            let panics = || {
+                super::walk(&path, |path, _| {
+                    assert!(!path.ends_with("b.md"));
+                    Some(())
+                })
+            };
+            let failed = std::panic::catch_unwind(panics).is_err();
+            let next = super::walk(&path, |_, _| Some(())).len();
+            let _ = done.send((failed, next));
+        });
+        let ended = ended.recv_timeout(std::time::Duration::from_secs(30));
+        assert_eq!(ended, Ok((true, 3)));
     }
 
     #[test]

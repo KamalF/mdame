@@ -110,7 +110,6 @@ fn forward(
     folders.update(&mut debouncer, &[]);
     // A tab may have connected during the first walk, and missed changes.
     let _ = sender.send(Event::Resync);
-    // Not `std::fs`, which gives no birth time in a static build.
     let dir = Dir::open_ambient_dir(&folders.root, ambient_authority()).ok();
     let mut renamed = Vec::new();
     for first in received {

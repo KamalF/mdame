@@ -23,7 +23,7 @@ const WALKS: usize = 200;
 
 /// Runs `open` `rounds` times on a workspace that holds `a.md`, while
 /// another thread swaps the file at `path` for a FIFO and back, as fast as
-/// it can. Fails if the rounds take over 5 s: a thread waits on the FIFO.
+/// it can. Fails if the rounds take over 30 s: a thread waits on the FIFO.
 fn race(path: &str, rounds: usize, open: impl Fn(&Workspace) + Send + 'static) {
     let dir = common::tempdir();
     let root = dir.path().join("ws");

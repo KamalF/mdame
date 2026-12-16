@@ -207,11 +207,7 @@ function layout(current: Shown) {
   current.side = null;
   const on = sideBySide && current.compared !== null;
   current.aside.parentElement?.classList.toggle("side-by-side", on);
-  if (!on) {
-    // It was hidden: CodeMirror measures it again.
-    current.view.requestMeasure();
-    return;
-  }
+  if (!on) return;
   const extensions = [current.actions.look, EditorState.readOnly.of(true)];
   const side = new MergeView({
     a: { doc: current.compared!.content, extensions },

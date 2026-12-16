@@ -13,9 +13,8 @@ import { pasteImages } from "./paste.ts";
 import * as preview from "./preview.ts";
 import { setupResize } from "./resize.ts";
 import * as revisions from "./revisions.ts";
-import { type Anchor, anchorTable, lineToTop, topToLine } from "./scrollsync.ts";
+import { type Anchor, anchorsOf, lineToTop, topToLine } from "./scrollsync.ts";
 import { type Queue, serial } from "./serial.ts";
-import { isShown } from "./shown.ts";
 import { spellcheck } from "./spellcheck.ts";
 import { load, store } from "./storage.ts";
 import { onVimFailure, setVimCommands, vimApplied, vimMode } from "./vim.ts";
@@ -25,7 +24,8 @@ import { editorClosed, lastSeen, message } from "./view.ts";
 export interface Opening {
   /** In diff mode. */
   revisions?: boolean;
-  /** The source line to show at the top, with the cursor at its start. */
+  /** The source line to show at the top, with the cursor at its start: a
+   * fraction rounds to the nearest line. */
   line?: number;
 }
 
@@ -60,9 +60,6 @@ interface Open {
   error: string | null;
   /** Why a paste or a drop failed: the other errors win over it. */
   pasteError: string | null;
-  /** The line at the top of the editor when it last had a box, as
-   * `topLine` gives it. */
-  top: number;
 }
 
 /** A theme colour mixed into the background, so the selection below shows. */
@@ -227,8 +224,8 @@ export async function mount(
   });
   el.replaceChildren(split);
   // The file may have lost lines since the view showed it.
-  const line = opening.line === undefined ? 0 : Math.min(opening.line, view.state.doc.lines);
-  if (line > 0) {
+  const line = Math.min(Math.round(opening.line ?? 1), view.state.doc.lines);
+  if (line > 1) {
     const at = view.state.doc.line(line).from;
     view.dispatch({
       selection: { anchor: at },
@@ -250,13 +247,7 @@ export async function mount(
     queue: serial(reportError),
     error: null,
     pasteError: null,
-    top: line,
   };
-  // Side by side hides the editor, without a scroll event: the line that
-  // it showed must be known by then.
-  view.scrollDOM.addEventListener("scroll", () => {
-    if (open?.view === view) measureTop(open);
-  });
   report();
   view.focus();
   if (opening.revisions) toggleRevisions();
@@ -285,28 +276,12 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
   resized.observe(pane);
 
   function table(): Anchor[] {
-    if (!read) {
-      const origin = pane.getBoundingClientRect().top - pane.scrollTop;
-      const blocks = [...pane.querySelectorAll("[data-sourcepos]")]
-        // The content of a closed <details> may keep a box, laid out as if
-        // the block were open: its top would be an anchor out of order.
-        .filter(isShown)
-        .map((el) => ({
-          line: parseInt(el.getAttribute("data-sourcepos")!),
-          top: el.getBoundingClientRect().top - origin,
-        }));
-      const height = pane.scrollHeight;
-      read = { table: anchorTable(blocks, view.state.doc.lines, height), width: pane.clientWidth, height };
-    }
+    read ??= {
+      table: anchorsOf(pane, view.state.doc.lines),
+      width: pane.clientWidth,
+      height: pane.scrollHeight,
+    };
     return read.table;
-  }
-
-  /** The source line at the top of the editor, fractional. */
-  function editorLine(): number {
-    const height = topHeight(view);
-    const block = view.lineBlockAtHeight(height);
-    const fraction = Math.min(1, Math.max(0, (height - block.top) / block.height));
-    return view.state.doc.lineAt(block.from).number + fraction;
   }
 
   function scrollEditorTo(line: number) {
@@ -333,7 +308,7 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
     });
   }
 
-  const alignPreview = () => setScroll(pane, lineToTop(table(), editorLine()));
+  const alignPreview = () => setScroll(pane, lineToTop(table(), editorLine(view)));
   follow(scroller, alignPreview);
   follow(pane, () => scrollEditorTo(topToLine(table(), pane.scrollTop)));
   return () => {
@@ -344,32 +319,18 @@ function linkScroll(view: EditorView, pane: HTMLElement): () => void {
   };
 }
 
-/** The height of the editor's top edge in its document. */
-function topHeight(view: EditorView): number {
-  return view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+/** The source line at the top of the editor, fractional. */
+function editorLine(view: EditorView): number {
+  const height = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+  const block = view.lineBlockAtHeight(height);
+  const fraction = Math.min(1, Math.max(0, (height - block.top) / block.height));
+  return view.state.doc.lineAt(block.from).number + fraction;
 }
 
-/** The line at the top of the editor: 0 at the top of its text, where the
- * view shows its top too, whatever the `#…` of the address. While side by
- * side hides the editor, the line that it showed last. None if no editor
- * is open. */
+/** The line at the top of the editor, fractional. None if no editor is
+ * open. */
 export function topLine(): number | undefined {
-  if (!open) return undefined;
-  measureTop(open);
-  return open.top;
-}
-
-/** Keeps the line at the top of the editor of `current`, if it has a box:
- * without one, its scrollTop reads 0. */
-function measureTop(current: Open) {
-  const { view } = current;
-  if (!isShown(view.dom)) return;
-  // 1 px down: the line that the editor scrolled to the top may start a
-  // fraction of a pixel below the edge.
-  current.top =
-    view.scrollDOM.scrollTop === 0
-      ? 0
-      : view.state.doc.lineAt(view.lineBlockAtHeight(topHeight(view) + 1).from).number;
+  return open ? editorLine(open.view) : undefined;
 }
 
 /** The file moved to `to`: the editor follows it, with its text, its

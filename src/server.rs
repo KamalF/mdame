@@ -217,7 +217,10 @@ fn open_code(app: &AppState, access: &mut Access, uri: &Uri) -> Code {
     let query = uri.query();
     let codes = &mut access.open_codes;
     if let Some(instance) = &app.instance
-        && let Some(code) = query_values(query, "c").find(|code| instance.take_code(code))
+        // The first only: each code costs a file to open, and the query of a
+        // client that has no token yet can hold 1,800.
+        && let Some(code) = query_values(query, "c").next()
+        && instance.take_code(code)
     {
         tracing::info!("opened {} for another mdame command", uri.path());
         codes.push(OpenCode::new(code.to_owned(), OPENED_CODE_LIFE));

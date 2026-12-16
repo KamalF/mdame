@@ -176,12 +176,10 @@ that an agent keeps in `.claude/worktrees/`, list them in a `.ignore` file at
 the root of the folder, or in `.git/info/exclude`. Both use the syntax of
 `.gitignore`.
 
-mdame leaves out a folder whose ignore file it cannot read safely: a file over
-16 KiB, one that is not a regular file, such as a link to `/dev/zero`, or one
-in `/proc`. Past 1 MiB of ignore files in all, it also leaves out the folders
-that hold more. The terminal names each file or folder that it leaves out. If
-such a file is in the folder that mdame opens, or in a folder above it, the
-tree is empty, and the page names the file too.
+An ignore file that is not a regular file, such as a link to `/dev/zero`, hides
+nothing. In one over 16 KiB, only the lines of the first 16 KiB count. mdame
+reads 1 MiB of ignore files at most in all, and those past that hide nothing.
+The terminal names the file in each case.
 
 For the keyboard shortcuts, press `?` or click the keyboard button in the status bar.
 To change the keys of the page, such as `e` to edit, add a `[keys]` table to

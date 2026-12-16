@@ -1,14 +1,7 @@
 import { expect, test } from "bun:test";
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";
-import {
-  dayOf,
-  entries,
-  LAST_SEEN,
-  lineCounts,
-  restoreRequest,
-  sizeLabel,
-} from "./revisions.ts";
+import { dayOf, entries, LAST_SEEN, lineCounts, sizeLabel } from "./revisions.ts";
 
 test("dayOf says today, yesterday, or neither, across midnight", () => {
   const now = new Date(2026, 9, 1, 0, 30);
@@ -60,20 +53,4 @@ test("no last seen entry when the file is unchanged", () => {
   expect(entries(listed, "# A\r\n", onDisk)).toEqual(listed);
   // A file that the view never showed.
   expect(entries(listed, undefined, onDisk)).toEqual(listed);
-});
-
-test("restoring last seen saves its text", () => {
-  expect(restoreRequest("a b.md", LAST_SEEN, "# A\n", '"v1"')).toEqual({
-    method: "PUT",
-    url: "/api/file?path=a%20b.md",
-    body: { content: "# A\n" },
-    headers: { "If-Match": '"v1"' },
-  });
-  // A revision is restored by the server, from its snapshot.
-  expect(restoreRequest("a.md", "1000.md", "# A\n", '"v1"')).toEqual({
-    method: "POST",
-    url: "/api/history/restore",
-    body: { path: "a.md", id: "1000.md" },
-    headers: {},
-  });
 });

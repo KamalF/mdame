@@ -265,21 +265,6 @@ pub fn save(
     Ok(saved(version(content.as_bytes()), &file)?)
 }
 
-/// Saves the revision `id` over the file at `path`. The save keeps the
-/// current content as a revision, so the restore can be undone.
-pub fn restore(
-    dir: &Dir,
-    root: impl FnOnce() -> io::Result<Dir>,
-    keep: usize,
-    path: &str,
-    id: &str,
-) -> Result<Saved, SaveError> {
-    let text = revision(dir, path, id)?;
-    // A write by another program after this read makes the save refuse.
-    let current = source(dir, path, EDIT_LIMIT)?.version;
-    save(dir, root, keep, path, &text, &current)
-}
-
 /// Creates an empty file at `path`. An existing file gives `AlreadyExists`.
 /// A type that the editor cannot open, or that the tree hides, gives
 /// `Unsupported`.

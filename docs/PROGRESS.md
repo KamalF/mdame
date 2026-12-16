@@ -1425,6 +1425,12 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - `/raw` streams the file through `Body::from_stream` and `stream::try_unfold`, in place of `FileBody`, a body of hyper written by hand. The answer keeps its `Content-Length`, so hyper closes the connection when the file gets shorter. `futures-util` becomes a direct dependency: axum depends on it already.
 - The handlers that work on one file share `on_file`, which runs the work on a thread of the blocking pool and names the path in an error. The message of `n` for a name that is taken changes from "the file exists" to the text of the OS, "File exists".
 - The `[keys]` table checks itself while serde reads it (`try_from`), so `Config` has one field for the keys. Its errors now also show the line of `[keys]` in the file.
+- The handoff goes through files in `<state folder>/instances/`, not through Unix sockets: a locked file for each running mdame, and an empty file for each code that a command leaves. `src/handoff.rs` without its tests goes from 594 to 268 lines. Changed from the prototype of the audit:
+  - The name of a code's file holds the address of its mdame. All the mdames share one token, so a thief could have used a code at another mdame, which does not see that the browser then uses it a second time.
+  - A mdame locks and fills its file under another name, then renames it. The prototype truncated the file in place, then waited for its lock. A command could then find it empty, and a mdame in another network namespace, at the same address with the same state folder, would have waited for ever at its start.
+  - A start, and a theft, drop the codes that wait for that mdame, as for the codes in memory.
+  - The file holds the boot id of the machine, for a home folder that two machines share over NFS. Not tested on NFS.
+  - Checked with the release binary, with a state folder of its own: 107 checks on paths, hosts, several servers, a stopped or killed mdame, the token file and the state folder in each bad state, a root that moved, 16 commands and 4 starts at once. Also two network namespaces with one state folder, and a `flock` that fails. A handoff takes 5 ms, as before.
 
 ## Next
 

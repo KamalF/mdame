@@ -1,4 +1,6 @@
-use crate::app::{Access, AppState, OpenCode, PRINTED_CODE_LIFE, hex, print_urls};
+use crate::app::{
+    Access, AppState, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE, hex, print_urls,
+};
 use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, RENDER_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
 use crate::history::{self, Revision};
@@ -17,7 +19,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, Request, State,
         rejection::{BytesRejection, JsonRejection, QueryRejection},
     },
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -156,7 +158,7 @@ fn admit(app: &AppState, req: &Request) -> Result<Admission, ApiError> {
     let cookie =
         format!("{cookie_name}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000");
     let query = req.uri().query();
-    match open_code(&mut access, query) {
+    match open_code(app, &mut access, req.uri()) {
         Code::Stolen => {
             tracing::warn!(
                 "a link that mdame opened or printed was used twice: the token is a new one"
@@ -211,8 +213,15 @@ enum Code {
     Absent,
 }
 
-fn open_code(access: &mut Access, query: Option<&str>) -> Code {
+fn open_code(app: &AppState, access: &mut Access, uri: &Uri) -> Code {
+    let query = uri.query();
     let codes = &mut access.open_codes;
+    if let Some(instance) = &app.instance
+        && let Some(code) = query_values(query, "c").find(|code| instance.take_code(code))
+    {
+        tracing::info!("opened {} for another mdame command", uri.path());
+        codes.push(OpenCode::new(code.to_owned(), OPENED_CODE_LIFE));
+    }
     let Some(index) = codes
         .iter()
         .position(|code| query_has(query, "c", &code.code))
@@ -255,6 +264,9 @@ fn replace_token(app: &AppState, access: &mut Access) {
     // line.
     // A used code stays: a second use of it is still a theft.
     access.open_codes.retain(|code| code.used);
+    if let Some(instance) = &app.instance {
+        instance.drop_codes();
+    }
     access
         .open_codes
         .push(OpenCode::new(code.clone(), PRINTED_CODE_LIFE));
@@ -282,12 +294,14 @@ fn is_own_host(host: &str, addr: SocketAddr) -> bool {
 }
 
 fn query_has(query: Option<&str>, key: &str, secret: &str) -> bool {
-    query.is_some_and(|query| {
-        query
-            .split('&')
-            .filter_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
-            .any(|value| same_secret(value, secret))
-    })
+    query_values(query, key).any(|value| same_secret(value, secret))
+}
+
+fn query_values<'a>(query: Option<&'a str>, key: &str) -> impl Iterator<Item = &'a str> {
+    query
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(move |pair| pair.strip_prefix(key)?.strip_prefix('='))
 }
 
 fn cookie_has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {

@@ -51,21 +51,15 @@ pub fn state_dir() -> Option<PathBuf> {
 }
 
 /// Makes `dir`, and each missing folder on the way to it, a folder that
-/// only its owner can enter, as `make_private` does.
+/// only its owner can enter, even if `dir` was not, then checks it: a file
+/// system that ignores chmod keeps the mode that it had.
 pub fn private_folder(dir: &Path) -> Result<(), String> {
+    let failed = |error: io::Error| format!("{}: {}", dir.display(), io_message(&error));
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .map_err(|error| format!("{}: {}", dir.display(), io_message(&error)))?;
-    make_private(dir)
-}
-
-/// Makes `dir` a folder that only its owner can enter, even if it was not,
-/// then checks it: a file system that ignores chmod keeps the mode that it
-/// had.
-pub fn make_private(dir: &Path) -> Result<(), String> {
-    let failed = |error: io::Error| format!("{}: {}", dir.display(), io_message(&error));
+        .map_err(failed)?;
     fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(failed)?;
     if fs::metadata(dir).map_err(failed)?.mode() & 0o077 != 0 {
         let shown = dir.display();

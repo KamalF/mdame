@@ -208,6 +208,7 @@ Each part of the app maps to one focused library; custom code is limited to snap
 | --- | --- | --- | --- |
 | axum + tokio | 0.8.9; 1.53 | HTTP and WebSocket server (`ws` feature); the guard is `middleware::from_fn_with_state` | none smaller worth the trade |
 | hyper, hyper-util | 1.12; 0.1.21 | Serve each connection over HTTP/1, with a time limit for the headers of a request (`header_read_timeout`), which `axum::serve` cannot set. axum depends on both already, so they bring no new crate | `axum::serve` (no settings), a listener for axum that wraps each connection in a timer (it cannot tell a slow request from an idle WebSocket) |
+| futures-util | 0.3.34 | Turn the reads of a raw file into the body of an answer (`stream::try_unfold`). axum depends on it already, so it brings no new crate | `ServeFile` of tower-http (opens a path itself, so it goes around cap-std), `ReaderStream` of tokio-util (a new crate) |
 | rust-embed | 8.13 | Embed `web/dist` in release builds, read from disk on each request in debug (unless the `debug-embed` feature is on); its per-file SHA-256 gives `/assets` ETags | memory-serve (small user base), axum-embed (no release since 2023) |
 | notify-debouncer-full | 0.8.0 | Debounced file events with rename pairing, without access events | raw `notify` with custom handling (what mdlive does), notify-debouncer-mini (loses rename info). Rename pairing on inotify is not explicitly documented: the ported mdlive watcher tests are the proof. Not 0.7: it took quadratic time to watch folders one by one, and dropped the events of a folder delete on macOS. |
 | ignore | 0.4.33 | Parse and match the lines of the ignore files (`GitignoreBuilder`). mdame reads these files and walks the workspace itself, on 4 threads and one walk at a time, which bounds the memory that crafted ignore files can take; the walk enters no link to a folder, and filters hidden entries so that their markdown stays | its walker, which opens the ignore files with a plain open: a FIFO blocks it, and `/dev/zero` never ends (see Security) |
@@ -288,7 +289,6 @@ mdame/
     watch.rs            debouncer → relative-path events → broadcast
     render.rs           comrak, ammonia, per-type rendering, size guard
     document.rs         read, save (with snapshot), open a raw file
-    file_body.rs        the body of a raw file, sent in chunks as it is read
     history.rs          snapshots, listing, pruning, restore
     ws.rs               WebSocket: forward events to clients
     api.rs              declares the route-group modules below

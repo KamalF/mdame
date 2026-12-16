@@ -1468,11 +1468,22 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 
 ## Next
 
-1. Kamal pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the runbook.
+1. Kamal runs the checks on the Mac, with the runbook `~/dev/claude/runbooks/2026-12-16-mdame-m15-mac.md`. Then he pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the release runbook.
 2. The Show HN.
 
 ## Open points
 
+- From the tests of every feature, on 15 December 2026, for later. Each defect is in 0.2.3 too, unless the text says otherwise. The steps are in `target/review/audit/test-product.md` and `test-m15.md`, outside git.
+  - First: a file that opens through a link, such as `CLAUDE.md` to `AGENTS.md`, does not update live. Page Down, Space and the arrows do not scroll a file until a click in its text. Nothing shows that mdame has stopped. In a window under 900 px, the texts of the status bar wrap and its buttons overlap. Code blocks marked `py`, `rs` or `md` have no colours. Back, Forward and a reload go to the top of the file.
+  - The opening of a file of 1 MB blocks the tab for 12 s. Two thirds of a possible gain is to load the four fonts early: a prototype ended the last freeze at 8 s. See `test-perf.md`.
+  - The status bar jumps up for up to 1 s while Mermaid draws: `diagrams.ts` puts its drawing box in the layout of the page.
+  - `drop_echoes` in `watch.rs` takes a real removal for the echo of a rename, if a new file took the old path less than 1 s before: the tree and the tab keep the deleted file.
+  - About 2,000 nested folders with a markdown file at the end overflow the stack and stop mdame: `Folder` in `tree.rs` recurses.
+  - An editor that failed to open, because its file was missing, does not open when the file comes back.
+  - `:q!` asks before it discards. With Vim keys, the keys typed just after the first `e` go into the text, since the code of Vim mode still loads. Both came with 0.3.0.
+  - At the end of a file, the outline can mark a heading inside a closed `<details>`, and a click on such a heading does not open it.
+  - In Chromium, the first heading is 46 px too low: the CSS build writes `:is()` as `:-webkit-any()`, which has a higher specificity.
+  - The minor ones: raw HTML loses `align`, `<details open>` and `<a name>`; every tab has the title "mdame"; a byte order mark shows in the editor; the text field of the editor has no accessible name; the errors of `-p 80` and of a bad `-H` do not name the port or the address.
 - From the review loop of milestone 15, for Kamal to decide: `/raw` serves each regular file of the folder, also those that the tree hides: gitignored files such as `.env`, `.git/config`, and the snapshots in `.mdame/history/`. Anyone with the token reads them, and on a share with `-H 0.0.0.0`, the token travels over plain HTTP. Making `/raw` refuse what the tree hides would change what a link can open, such as an image in a gitignored folder. The README and the spec warn about it since round 10.
 - From the review loop of milestone 15, for later: `scrollToHash` in `view.ts` may scroll to the hidden box of a search match (`#L<line>`) inside a closed `<details>`, as item 9 fixed for the scroll sync, the outline and the change bars. The code is the same as on `main`.
 - From the check of `/dev/fd` on sachamac, on 19 November 2026: on macOS, an ignore file that is a link to `/dev/fd/<n>` gives a copy of the descriptor `<n>` of mdame. mdame checks the type of the copy, so it reads no socket. If `<n>` is a regular file that mdame reads at that moment, such as for `/raw`, the copy shares its place in the file, so that answer loses up to 16 KiB and ends early. Not checked on a Mac.

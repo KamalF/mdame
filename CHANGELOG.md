@@ -43,6 +43,8 @@
   change showed after 44 s, and now shows after 0.2 s.
 - The content of a closed `<details>` no longer moves the editor's preview,
   the highlight of the outline or the change bars, as if the block were open.
+- An edit above the text that you read no longer moves that text when the
+  outline shows.
 - In a short window, the shortcut help opens at its top, not at its end.
 - A fast drag of the edge of the sidebar no longer stops at its first step, and
   no longer drops the link of a file into the editor.

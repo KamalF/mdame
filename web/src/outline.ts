@@ -173,14 +173,8 @@ export function layoutOutline() {
   const pane = wrapper.parentElement!;
   const { article } = shown;
   const full = currentWidth() === "full";
-  let column = 0;
-  // Full needs no width: the column takes what the outline leaves. A read
-  // with the margins off would wrap the whole text again.
-  if (!full) {
-    setMargins(article);
-    column = article.getBoundingClientRect().width;
-  }
-  const spot = place(pane.clientWidth, column, full);
+  // Full needs no width: the column takes what the outline leaves.
+  const spot = place(pane.clientWidth, full ? 0 : columnWidth(article, pane), full);
   wrapper.hidden = spot === null;
   if (!spot) {
     setMargins(article);
@@ -198,6 +192,21 @@ export function layoutOutline() {
     isShown(element) ? element.getBoundingClientRect().top - origin : null,
   );
   spy();
+}
+
+/** The width of the column when centred. A margin narrows the column only
+ * if the two fill the pane: the read then needs the margins off. Not
+ * always: a change of margin, even one set back at once, stops the scroll
+ * anchoring of the browser, and an edit above the text on screen then
+ * moves that text. */
+function columnWidth(article: HTMLElement, pane: HTMLElement): number {
+  const { width } = article.getBoundingClientRect();
+  const { marginLeft, marginRight } = article.style;
+  const taken = width + (parseFloat(marginLeft) || 0) + (parseFloat(marginRight) || 0);
+  // 1 px less: `clientWidth` is rounded.
+  if (taken < pane.clientWidth - 1) return width;
+  setMargins(article);
+  return article.getBoundingClientRect().width;
 }
 
 /** The margins of the column; without them, the column is centred. They

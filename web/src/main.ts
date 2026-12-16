@@ -7,7 +7,7 @@ import { ChangeList, changesItem } from "./changelist.ts";
 import { copyButton, copyFailure, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
 import type { EditorState, Opening } from "./editor.ts";
-import { applyFont } from "./font.ts";
+import { fontChoice } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { bindKeys, firstKey, hint, isPlainClick, setBindings } from "./keys.ts";
 import * as live from "./live.ts";
@@ -20,7 +20,7 @@ import * as sidebar from "./sidebar.ts";
 import * as theme from "./theme.ts";
 import { viewTopLine } from "./topline.ts";
 import * as view from "./view.ts";
-import { applyWidth } from "./width.ts";
+import { widthChoice } from "./width.ts";
 import { articleWords, PER_MINUTE, wordLabel } from "./words.ts";
 
 // The editor and CodeMirror load on the first edit: they are more than
@@ -685,8 +685,8 @@ async function refresh(failures = 0) {
   editor?.refreshPreview();
 }
 
-applyFont();
-applyWidth();
+fontChoice.show();
+widthChoice.show();
 
 // The code or the token in the address has done its work: the cookie now
 // stands for it, and a reload must not send it again.

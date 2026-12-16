@@ -1,9 +1,8 @@
 import { blockOf, type Block, type Mark } from "./changes.ts";
 import { isShown } from "./shown.ts";
-import { load, store } from "./storage.ts";
-import { currentWidth } from "./width.ts";
+import { choice } from "./storage.ts";
+import { widthChoice } from "./width.ts";
 
-const KEY = "mdame:outline";
 /** The list is 200 px wide, after a gap of 24 px. */
 const GAP = 24;
 export const ROOM = 200 + GAP;
@@ -61,15 +60,8 @@ export function place(
   return left >= 0 ? { left, width: column } : null;
 }
 
-export function outlineOn(): boolean {
-  return load<unknown>(KEY, true) !== false;
-}
-
-/** Shows or hides the outline: the caller then lays the article out. */
-export function chooseOutline(on: boolean) {
-  store(KEY, on);
-  render();
-}
+/** On, unless the user turned it off. */
+export const outlineChoice = choice("mdame:outline", [true, false], render);
 
 type Entry = Heading & { element: HTMLElement; dot: boolean };
 
@@ -110,7 +102,7 @@ function render() {
   wrapper = undefined;
   // The editor may have taken the pane.
   const pane = shown?.article.parentElement;
-  if (!shown || !pane || !outlineOn() || shown.entries.length === 0) return;
+  if (!shown || !pane || !outlineChoice.current() || shown.entries.length === 0) return;
   const list = document.createElement("ul");
   highlighted = -1;
   links = shown.entries.map(({ element, level, line, dot }) => {
@@ -153,7 +145,7 @@ export function placeOutline(article: HTMLElement) {
     return;
   }
   const pane = article.parentElement!;
-  const full = currentWidth() === "full";
+  const full = widthChoice.current() === "full";
   // Full needs no width: the column takes what the outline leaves.
   const spot = place(pane.clientWidth, full ? 0 : columnWidth(article, pane), full);
   wrapper.hidden = spot === null;

@@ -1,14 +1,14 @@
 import { api, type State } from "./api.ts";
 import { statusMenu } from "./dialogs.ts";
-import { chooseFont, currentFont, FONTS } from "./font.ts";
+import { fontChoice } from "./font.ts";
 import { icon, iconButton } from "./icons.ts";
 import { layout } from "./layout.ts";
-import { chooseOutline, outlineOn } from "./outline.ts";
-import { chooseSpellcheck, spellcheckOn } from "./spellcheck.ts";
-import { chooseVim, vimOn } from "./vim.ts";
-import { load, store } from "./storage.ts";
+import { outlineChoice } from "./outline.ts";
+import { spellcheckChoice } from "./spellcheck.ts";
+import { type Choice, load, store } from "./storage.ts";
 import { apply, KEY } from "./stylesheets.ts";
-import { chooseWidth, currentWidth, WIDTHS } from "./width.ts";
+import { chooseVim, vimOn } from "./vim.ts";
+import { widthChoice } from "./width.ts";
 
 /** The stored theme if mdame knows it, or null for the system's. */
 export function chosen(stored: unknown, known: readonly string[]): string | null {
@@ -75,10 +75,25 @@ export function themeButton(themes: readonly string[], readOnly: boolean): HTMLE
     element.append(icon("check"), text);
     element.addEventListener("click", () => {
       onChoose();
+      // For the outline and the width. From Full, the margin of the outline
+      // keeps the width of the article, so the observer sees no change.
+      layout();
       menu.hidePopover();
       button.focus();
     });
     return element;
+  }
+
+  function items(choice: Choice<string>) {
+    const current = choice.current();
+    return choice.values.map((value) =>
+      item(capitalize(value), value === current, () => choice.choose(value)),
+    );
+  }
+
+  function toggle(text: string, choice: Choice<boolean>) {
+    const on = choice.current();
+    return item(text, on, () => choice.choose(!on));
   }
 
   function heading(text: string) {
@@ -90,33 +105,21 @@ export function themeButton(themes: readonly string[], readOnly: boolean): HTMLE
 
   function render() {
     const current = chosen(load(KEY, null), known);
-    const font = currentFont();
-    const width = currentWidth();
     menu.replaceChildren(
       heading("Theme"),
       ...[null, ...known].map((theme) =>
         item(theme === null ? "System" : label(theme), theme === current, () => choose(theme)),
       ),
       heading("Font"),
-      ...FONTS.map((choice) => item(capitalize(choice), choice === font, () => chooseFont(choice))),
+      ...items(fontChoice),
       heading("Width"),
-      ...WIDTHS.map((choice) =>
-        item(capitalize(choice), choice === width, () => {
-          chooseWidth(choice);
-          // From Full, the margin of the outline keeps the width of the
-          // article, so the observer sees no change.
-          layout();
-        }),
-      ),
+      ...items(widthChoice),
       heading("Show"),
-      item("Outline", outlineOn(), () => {
-        chooseOutline(!outlineOn());
-        layout();
-      }),
+      toggle("Outline", outlineChoice),
       ...(readOnly
         ? []
         : [
-            item("Spellcheck", spellcheckOn(), () => chooseSpellcheck(!spellcheckOn())),
+            toggle("Spellcheck", spellcheckChoice),
             item("Vim keys", vimOn(), () => chooseVim(!vimOn())),
           ]),
     );

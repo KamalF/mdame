@@ -1467,6 +1467,8 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 6: if the first walk could not read the root, no folder had a watch, and the live updates stayed off until a restart. The root now gets its watch before the first walk. `start` also opens the folder for the `id` of the files, and no longer goes on without it.
 - Review, round 7: the error of `:w other.md` came as an exception, which the package of Vim mode throws again after it shows the message. The Enter of the command then went into the text as a line break. The message now shows without an exception. The check `vim-write-name` compares the whole text since then.
 
+Result, 16 December 2026: without the tests, `src/` goes from 5,044 to 4,393 lines, and `web/src` from 6,690 to 6,247. Eight rounds of review, with fresh reviewers for the Rust code, the page and the security, until a round found nothing to fix. The rounds before it found 7, 5, 2, 3, 3, 2 and 1 things to fix, and no blocker. Most came from the cleanup: four rules of the watcher and of the handoff had gone with their tests, and the shorter `quote.ts` went out again. In a release build, in headless Chromium: a small file of `/raw` takes 0.3 ms, as in 0.2.3, `q` at the end of a file of 1 MB takes 0.02 s, not 32 s, and a file of 1 MB shows after 5.8 s, not 6.0 s. The release build for `x86_64-unknown-linux-musl` starts, gives an `id` to a file in a subfolder, and takes a handoff. The code and its tests type-check for `aarch64-apple-darwin`, but nothing ran on a Mac yet.
+
 ## Next
 
 1. Kamal runs the checks on the Mac, with the runbook `~/dev/claude/runbooks/2026-12-16-mdame-m15-mac.md`. Then he pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the release runbook.
@@ -1480,7 +1482,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - The status bar jumps up for up to 1 s while Mermaid draws: `diagrams.ts` puts its drawing box in the layout of the page.
   - `drop_echoes` in `watch.rs` takes a real removal for the echo of a rename, if a new file took the old path less than 1 s before: the tree and the tab keep the deleted file.
   - About 2,000 nested folders with a markdown file at the end overflow the stack and stop mdame: `Folder` in `tree.rs` recurses.
-  - An editor that failed to open, because its file was missing, does not open when the file comes back.
+  - An editor that failed to open, because its file was missing, does not open when the file comes back. A sidebar whose first `/api/tree` failed stays empty until a reload.
   - `:q!` asks before it discards. With Vim keys, the keys typed just after the first `e` go into the text, since the code of Vim mode still loads. Both came with 0.3.0.
   - At the end of a file, the outline can mark a heading inside a closed `<details>`, and a click on such a heading does not open it.
   - In Chromium, the first heading is 46 px too low: the CSS build writes `:is()` as `:-webkit-any()`, which has a higher specificity.

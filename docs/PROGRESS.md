@@ -1408,6 +1408,12 @@ Review loop, from 6 to 14 December 2026: one simplify pass, then 23 rounds of a 
 
 Release (item 16): `Cargo.toml` says 0.3.0, and the section of 0.3.0 in `CHANGELOG.md` has the date of 7 December 2026, which Kamal sets to the day of the release. The runbook is `~/dev/claude/runbooks/2026-12-07-mdame-release-0.3.0.md`. `THIRD-PARTY-LICENSES-RUST.txt` does not change: hyper and hyper-util became direct dependencies, but were in the lock already.
 
+### Cleanup, before the release of 0.3.0
+
+Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with the release binary, for a comparison of the performance with 0.2.3, and for an audit of the code: the same behaviour with less code. The tests found two defects that block the release, and the audit proposed simplifications as patches. Kamal decided that the fixes and the cleanup go into 0.3.0. The reports are in `target/review/audit/`, outside git.
+
+- Since round 18 of the review, each small file of `/raw` took 41 ms, not under 1 ms, and 60 images took 411 ms, not 4 ms: the body goes out in a write of its own after the headers, and the OS held it until the ACK of the client (Nagle's algorithm). `src/serve.rs` now turns that off. A test of 50 small files on one connection failed before the fix.
+
 ## Next
 
 1. Kamal pushes the branch, opens the pull request, merges it once CI passes on Linux and macOS, and releases 0.3.0 with the runbook.

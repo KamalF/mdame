@@ -75,3 +75,28 @@ async fn a_client_that_reads_no_answer_is_closed() {
     let elapsed = start.elapsed();
     assert!(elapsed >= WRITE_TIMEOUT, "closed after {elapsed:?}");
 }
+
+/// A raw file goes out in two writes, its headers and its body. The OS must
+/// not hold the second one until the client's ACK of the first, which comes
+/// some 40 ms later.
+#[tokio::test]
+async fn small_raw_files_come_one_after_the_other_without_a_pause() {
+    let dir = common::tempdir();
+    let state = common::workspace(dir.path(), &[("a.png", b"image")]);
+    let (_, addr) = common::served(state, mdame::serve::LIMITS).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET /raw/a.png HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+    let start = Instant::now();
+    for _ in 0..50 {
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\nimage") {
+            assert_ne!(stream.read_buf(&mut answer).await.unwrap(), 0);
+        }
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "50 files took {elapsed:?}"
+    );
+}

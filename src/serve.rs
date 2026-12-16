@@ -48,6 +48,10 @@ pub async fn serve(listener: TcpListener, router: Router, limits: Limits) {
                 continue;
             }
         };
+        // hyper writes the headers of a raw file, then its body. The OS would
+        // hold the second write until the client's ACK of the first, which
+        // comes some 40 ms later.
+        let _ = stream.set_nodelay(true);
         let service = TowerToHyperService::new(router.clone());
         tokio::spawn(async move {
             let served = http1::Builder::new()

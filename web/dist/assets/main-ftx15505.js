@@ -1,2 +1,0 @@
-import{e}from"./main-p51p3psg.js";function ii(c){let n=new WeakMap;function o(t){if(t===null||typeof t!=="object")return t;let s=n.get(t);if(s!==void 0)return s;if(Array.isArray(t)){let r=Array(t.length);return n.set(t,r),t.forEach((p,f)=>{r[f]=o(p)}),r}let i={};n.set(t,i);for(let r of Object.keys(t)){if(r==="__proto__"||r==="constructor"||r==="prototype")continue;i[r]=o(t[r])}return i}return e(o,"sanitize"),o(c)}e(ii,"stripPrototypeKeys");
-export{ii};

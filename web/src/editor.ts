@@ -6,7 +6,7 @@ import { Compartment, type Extension, Prec, Text } from "@codemirror/state";
 import { keymap, type Panel, runScopeHandlers, showPanel } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { basicSetup, EditorView } from "codemirror";
-import { type ApiError, etagOf, fetchSource, isHeld, Latest, send, type Source } from "./api.ts";
+import { type ApiError, etagOf, fetchSource, Latest, send, type Source } from "./api.ts";
 import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
 import { FIRST, formatKeys } from "./format.ts";
 import { pasteImages } from "./paste.ts";
@@ -199,9 +199,7 @@ export async function mount(
         if (!update.docChanged || !open) return;
         report();
         revisions.textChanged(update.changes);
-        // While mdame is away, the last preview stays: a reconnection
-        // renders it again.
-        if (!isHeld()) preview.update(open.path, () => update.state.doc.toString());
+        preview.update(open.path, () => update.state.doc.toString());
       }),
     ],
   });
@@ -385,12 +383,12 @@ export function rename(to: string) {
   // Both render the preview again: it resolves relative links and images
   // from the path. Another program made the rename: the focus stays.
   if (revisions.isShown()) closeRevisions(false);
-  else if (!isHeld()) refreshPreview();
+  else refreshPreview();
   report();
 }
 
-/** Renders the preview again, after a reconnection: a render that failed
- * while mdame was away left its error on screen. */
+/** Renders the preview of the text now, if the preview shows. Also after a
+ * reconnection: while mdame was away, the preview did not follow the text. */
 export function refreshPreview() {
   if (!open || !previewOn || revisions.isShown()) return;
   preview.show(open.previewPane, open.path, open.view.state.doc.toString());
@@ -401,8 +399,8 @@ export function togglePreview() {
   previewOn = !previewOn;
   store("mdame:preview", previewOn);
   open.split.classList.toggle("preview-hidden", !previewOn);
-  if (!previewOn) preview.stop();
-  else if (!isHeld()) preview.show(open.previewPane, open.path, open.view.state.doc.toString());
+  if (previewOn) refreshPreview();
+  else preview.stop();
   report();
 }
 
@@ -448,7 +446,7 @@ export function closeRevisions(focus = true) {
   if (!current || !revisions.isShown()) return;
   revisions.hide();
   current.split.classList.remove("diff-mode");
-  if (!isHeld()) refreshPreview();
+  refreshPreview();
   report();
   if (focus) current.view.focus();
 }

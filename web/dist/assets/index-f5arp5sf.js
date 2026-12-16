@@ -1,1 +1,0 @@
-import{Je,Bo,zo,Fo,il}from"./main-ta73vxrw.js";import"./main-e8rs8ydz.js";import"./main-nxt9h2jj.js";import"./main-bhaneft0.js";export{il as javascript,Je as javascriptLanguage,zo as jsxLanguage,Fo as tsxLanguage,Bo as typescriptLanguage};

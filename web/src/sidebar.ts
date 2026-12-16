@@ -675,20 +675,16 @@ function label(text: string) {
 
 let toggle = () => {};
 let show = () => {};
-let closeOverlay = () => {};
-let overlayOpen = () => false;
+let closeOverlay = () => false;
 
 /** Hides or shows the sidebar; below 900 px, opens or closes the overlay. */
 export function toggleSidebar() {
   toggle();
 }
 
-export function closeSidebarOverlay() {
-  closeOverlay();
-}
-
-export function isOverlayOpen(): boolean {
-  return overlayOpen();
+/** Closes the overlay of a narrow window, and tells whether it was open. */
+export function closeSidebarOverlay(): boolean {
+  return closeOverlay();
 }
 
 export function focusFilter() {
@@ -744,22 +740,15 @@ export function setupLayout({ frame, nav, handle, backdrop, button }: LayoutElem
     if (!isOpen()) toggle();
   };
   closeOverlay = () => {
+    const wasOpen = frame.classList.contains("overlay-open");
     frame.classList.remove("overlay-open");
     showButton();
+    return wasOpen;
   };
-  overlayOpen = () => frame.classList.contains("overlay-open");
 
   frame.classList.toggle("sidebar-hidden", load<boolean>("mdame:sidebar-hidden", false) === true);
   button.addEventListener("click", toggle);
   backdrop.addEventListener("click", closeOverlay);
-  addEventListener("keydown", (event: KeyboardEvent) => {
-    // The filter takes its own Esc: it clears the filter, or leaves it.
-    // Esc on an open dialog closes the dialog only.
-    const dialog = document.querySelector("dialog[open]");
-    if (event.key === "Escape" && !event.defaultPrevented && !dialog && frame.classList.contains("overlay-open")) {
-      closeOverlay();
-    }
-  });
   narrow.addEventListener("change", closeOverlay);
   showButton();
 }

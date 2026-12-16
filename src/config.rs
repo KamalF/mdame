@@ -7,17 +7,14 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::io_message;
-use crate::keys::{Bindings, Keys};
+use crate::keys::Bindings;
 
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub snapshots_per_file: Option<usize>,
     #[serde(default)]
-    keys: Keys,
-    /// The keys of the page's actions, checked at load.
-    #[serde(skip)]
-    pub bindings: Bindings,
+    pub keys: Bindings,
 }
 
 impl Config {
@@ -30,12 +27,7 @@ impl Config {
 pub fn load(path: &Path) -> Result<Config, String> {
     let named = |message: String| format!("{}: {message}", path.display());
     match fs::read_to_string(path) {
-        Ok(text) => {
-            let mut config: Config =
-                toml::from_str(&text).map_err(|error| named(error.to_string()))?;
-            config.bindings = config.keys.bindings().map_err(named)?;
-            Ok(config)
-        }
+        Ok(text) => toml::from_str(&text).map_err(|error| named(error.to_string())),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Config::default()),
         Err(error) => Err(named(io_message(&error))),
     }
@@ -143,7 +135,7 @@ mod tests {
         let dir = crate::workspace::tempdir();
         let path = dir.path().join("config.toml");
         fs::write(&path, "[keys]\nedit = \"i\"\n").unwrap();
-        let bindings = serde_json::to_value(load(&path).unwrap().bindings).unwrap();
+        let bindings = serde_json::to_value(load(&path).unwrap().keys).unwrap();
         assert_eq!(bindings["edit"], serde_json::json!(["i"]));
         assert_eq!(bindings["search"], serde_json::json!(["s"]));
     }

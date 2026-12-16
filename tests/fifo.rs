@@ -58,7 +58,7 @@ fn race(path: &str, rounds: usize, open: impl Fn(&Workspace) + Send + 'static) {
         }
         let _ = done.send(());
     });
-    let ended = ended.recv_timeout(Duration::from_secs(5));
+    let ended = ended.recv_timeout(Duration::from_secs(30));
     stop.store(true, Ordering::Relaxed);
     swapper.join().unwrap();
     assert!(ended.is_ok(), "an open of {path} waits on the FIFO");

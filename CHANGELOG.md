@@ -35,7 +35,8 @@
   in the editor, and Overwrite then saves it.
 - `mdame --help` names the default port and address.
 - When mdame restarts on the folder of a tab with another version, with or
-  without `--read-only`, or with other keys, the tab reloads.
+  without `--read-only`, or with other keys, the tab reloads. A tab that 0.2.3
+  opened does not: reload it after the upgrade.
 
 ### Fixed
 

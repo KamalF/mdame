@@ -51,9 +51,9 @@
 - A fast drag of the edge of the sidebar no longer stops at its first step, and
   no longer drops the link of a file into the editor.
 - Text that you type while a pasted or dropped image uploads now stays: its
-  link replaces only the selection, or goes at the cursor. The links of two
-  pastes come in the order of the pastes. The error of a failed paste goes
-  away after a paste or a save that succeeds.
+  link goes in at the cursor once the image is saved. The links of two pastes
+  come in the order of the pastes. The error of a failed paste goes away after
+  a paste or a save that succeeds.
 
 ### Security
 

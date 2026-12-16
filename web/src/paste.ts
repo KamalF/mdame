@@ -1,4 +1,4 @@
-import { Annotation, type ChangeDesc, type Extension } from "@codemirror/state";
+import { EditorSelection, type Extension, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api, type ApiError } from "./api.ts";
 import { MARKDOWN } from "./changelist.ts";
@@ -52,111 +52,53 @@ async function upload(path: string, file: File): Promise<string> {
   return saved.path;
 }
 
-/** Where the links of an upload go. */
-export interface Place {
-  from: number;
-  to: number;
-  /** The place is right after the links of an earlier paste: its links
-   * start on a line of their own. */
-  newline?: boolean;
-}
-
-/**
- * Where `place` goes through `changes`, the edits made during its upload.
- * Text typed at the edges of a selection stays out of it, and text typed
- * at a cursor goes after the links. Text typed over the whole selection
- * replaces it: the links go before that text. `links` is the place of an
- * earlier paste, up to where its links end, that `changes` filled: a
- * place at it or over it goes after those links, so that the pastes keep
- * their order and their lines.
- */
-export function mapPlace(place: Place, changes: ChangeDesc, links?: { from: number; to: number }): Place {
-  let { from, to } = place;
-  let covered = false;
-  changes.iterChangedRanges((fromA, toA) => {
-    covered ||= fromA <= from && to <= toA;
-  });
-  if (from === to || covered) {
-    from = to = changes.mapPos(from, -1);
-  } else {
-    from = changes.mapPos(from, 1);
-    to = Math.max(from, changes.mapPos(to, -1));
-  }
-  let newline = place.newline ?? false;
-  if (links) {
-    const start = changes.mapPos(links.from, -1);
-    const end = changes.mapPos(links.to, 1);
-    if (from <= end && (to > start || from === start)) {
-      from = end;
-      to = Math.max(end, to);
-      newline = true;
-    }
-  }
-  return { from, to, newline };
-}
-
-/** Marks the insertion of the links of a paste, with its place up to
- * where the links go: see `mapPlace`. */
-const filled = Annotation.define<{ from: number; to: number }>();
-
 /**
  * Saves the images of a paste or a drop beside the markdown file at
- * `path()`, and links them where they land, with the cursor in the alt
- * text of the first. `report` gets why an image was not saved, or null
- * once a paste or a drop saved all its images. `path` is a function: a
- * rename of the file changes it.
+ * `path()`. Once they are saved, their links go in at the cursor, which
+ * then goes in the alt text of the first. `report` gets why an image was
+ * not saved, or null once a paste or a drop saved all its images. `path` is
+ * a function: a rename of the file changes it.
  */
 export function pasteImages(path: () => string, report: (error: string | null) => void): Extension {
-  /** The uploads in progress: the edits made meanwhile move their places. */
-  const pending = new Set<Place>();
-  /** Ends when the last paste has inserted its links: the links go in the
-   * order of the pastes, whatever upload ends first. */
-  let turn = Promise.resolve();
+  /** Ends when the last paste has inserted its links: one paste uploads at
+   * a time, so the links go in the order of the pastes. */
+  let last = Promise.resolve();
 
-  /** The links of `files`, saved in `folder`, until one fails. */
-  async function save(folder: string, files: File[], name: (file: File) => string): Promise<string[]> {
-    const links: string[] = [];
-    try {
-      for (const file of files) {
-        const saved = await upload(folder + name(file), file);
-        links.push(imageLink(saved.slice(folder.length)));
-      }
-      report(null);
-    } catch (error) {
-      report((error as ApiError).message);
-    }
-    return links;
-  }
-
-  async function link(view: EditorView, files: File[], place: Place, name: (file: File) => string) {
+  function add(view: EditorView, files: File[], name: (file: File) => string) {
+    const over = view.state.selection.main;
     const markdown = path();
     const folder = markdown.slice(0, markdown.lastIndexOf("/") + 1);
-    pending.add(place);
-    const saved = save(folder, files, name);
-    const inserted = turn.then(async () => {
-      const links = await saved;
-      // Its own links do not move it.
-      pending.delete(place);
-      if (links.length > 0) insert(view, place, links);
-    });
-    turn = inserted.catch(() => {});
-    await inserted;
+    const run = async () => {
+      const links: string[] = [];
+      try {
+        for (const file of files) {
+          const saved = await upload(folder + name(file), file);
+          links.push(imageLink(saved.slice(folder.length)));
+        }
+        report(null);
+      } catch (error) {
+        report((error as ApiError).message);
+      }
+      // After a failure, the images saved before it.
+      if (links.length > 0) insert(view, over, links);
+    };
+    last = last.then(run).catch(reportError);
   }
 
-  function insert(view: EditorView, place: Place, links: string[]) {
+  /** `over` is the selection at the paste, which the links replace if it is
+   * still there. A text selected during the upload stays. */
+  function insert(view: EditorView, over: SelectionRange, links: string[]) {
     const { state } = view;
-    const { from, to } = place;
+    const { main } = state.selection;
+    const { from, to } = main.eq(over) ? main : EditorSelection.cursor(main.head);
     const skip =
       from === to ? skipEmptyAlt(state.sliceDoc(Math.max(0, from - 2), from), state.sliceDoc(from, from + 1000)) : 0;
-    const start = from + skip;
-    const stop = skip > 0 ? start : to;
-    const text = (skip > 0 || place.newline ? "\n" : "") + links.join("\n");
+    const text = (skip > 0 ? "\n" : "") + links.join("\n");
     view.dispatch({
-      changes: { from: start, to: stop, insert: text },
-      selection: { anchor: start + text.indexOf("![") + 2 },
+      changes: { from: from + skip, to: to + skip, insert: text },
+      selection: { anchor: from + skip + text.indexOf("![") + 2 },
       scrollIntoView: true,
       userEvent: "input.paste",
-      annotations: filled.of({ from, to: stop }),
     });
     view.focus();
   }
@@ -172,13 +114,7 @@ export function pasteImages(path: () => string, report: (error: string | null) =
     return files;
   }
 
-  const follow = EditorView.updateListener.of((update) => {
-    if (!update.docChanged || pending.size === 0) return;
-    const links = update.transactions.map((tr) => tr.annotation(filled)).find((range) => range);
-    for (const place of pending) Object.assign(place, mapPlace(place, update.changes, links));
-  });
-
-  const handlers = EditorView.domEventHandlers({
+  return EditorView.domEventHandlers({
     paste(event, view) {
       if (!MARKDOWN.test(path())) return false;
       const data = event.clipboardData;
@@ -190,8 +126,7 @@ export function pasteImages(path: () => string, report: (error: string | null) =
       event.preventDefault();
       if (files === null) return true;
       const now = new Date();
-      const { from, to } = view.state.selection.main;
-      link(view, files, { from, to }, (file) => pastedName(now, file.type));
+      add(view, files, (file) => pastedName(now, file.type));
       return true;
     },
     drop(event, view) {
@@ -202,10 +137,10 @@ export function pasteImages(path: () => string, report: (error: string | null) =
       // bytes of the file as text.
       event.preventDefault();
       if (files === null) return true;
-      const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
-      link(view, files, { from: at, to: at }, (file) => droppedName(file.name, file.type));
+      const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (at !== null) view.dispatch({ selection: { anchor: at } });
+      add(view, files, (file) => droppedName(file.name, file.type));
       return true;
     },
   });
-  return [handlers, follow];
 }

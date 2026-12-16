@@ -1464,6 +1464,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - Review, round 2: Esc about 0.2 s after Ctrl+S showed the top of the file, since the event of the save reached the view while it loaded, and the view then loaded again without the line of the editor. The batch of events had made this more likely. A file that still loads now keeps its line. The check `esc-after-save` failed before the fix.
 - Review, round 2: `q` copied a range such as `9-5`, with no line, when the selection ended in a footnote whose source is above. The quote now ends at the lowest line of the selection, and no longer at the line of its last character.
 - Review, round 2: after a refused save, the editor still said "unsaved", with an error, when the same file came back on disk. It now compares the text. The check `refused-then-back` failed before the fix.
+- Review, round 2: the view did not follow a file that moved again before its new path had loaded, and a file that moved during its render had no `id`. The page now keeps the `id` with the new path at once, and the server reads the `id` before the file. The check `move-view-twice` failed before the fix.
 
 ## Next
 

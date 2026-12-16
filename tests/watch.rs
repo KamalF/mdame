@@ -29,7 +29,7 @@ impl Watched {
 
     /// For a `dir` prepared before the workspace opens.
     fn in_dir(dir: tempfile::TempDir, files: &[(&str, &[u8])]) -> Watched {
-        let state = common::workspace(dir.path(), files);
+        let state = common::watched(dir.path(), files);
         let mut events = state.events.subscribe();
         // On macOS, FSEvents can report the creation of these files after
         // the watch starts. On the runner of CI, these events came with
@@ -460,7 +460,7 @@ async fn a_folder_swapped_through_moves_stays_watched() {
 async fn a_tab_connected_during_the_first_walk_gets_a_resync() {
     let dir = common::tempdir();
     let (sender, mut events) = broadcast::channel(EVENT_CAPACITY);
-    let _watcher = mdame::watch::start(dir.path(), sender).unwrap();
+    mdame::watch::start(dir.path(), sender).unwrap();
     let event = timeout(FIRST_EVENT, events.recv()).await.unwrap().unwrap();
     assert_eq!(event, Event::Resync);
 }

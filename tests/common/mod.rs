@@ -4,17 +4,18 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use mdame::{
-    app::{Access, AppState, open_workspace},
+    app::{Access, AppState},
     config::Config,
     serve::{Limits, serve},
     server::router,
-    watch::{EVENT_CAPACITY, Event},
+    watch::{self, EVENT_CAPACITY, Event},
     workspace::{Workspace, is_hidden},
 };
 use serde_json::Value;
@@ -159,7 +160,16 @@ pub fn workspace(dir: &Path, files: &[(&str, &[u8])]) -> AppState {
     fs::create_dir_all(&root).unwrap();
     fs::write(dir.join("secret.md"), "secret\n").unwrap();
     let events = broadcast::channel(EVENT_CAPACITY).0;
-    let workspace = open_workspace(&root, events.clone()).unwrap();
-    workspace.watcher.as_ref().unwrap().wait_started();
-    on(workspace, events)
+    on(Workspace::open(&root).unwrap(), events)
+}
+
+/// `workspace`, with live updates. Returns once its folders are watched.
+pub fn watched(dir: &Path, files: &[(&str, &[u8])]) -> AppState {
+    let state = workspace(dir, files);
+    let mut events = state.events.subscribe();
+    watch::start(&state.workspace.root, state.events.clone()).unwrap();
+    while events.try_recv() != Ok(Event::Resync) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    state
 }

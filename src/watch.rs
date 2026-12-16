@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use notify_debouncer_full::notify::{
@@ -27,21 +27,6 @@ const DEBOUNCE: Duration = Duration::from_millis(200);
 // the root on each rescan, through symlinks and ignored folders.
 type Debounced = Debouncer<RecommendedWatcher, NoCache>;
 
-/// Watches the workspace until it is dropped.
-pub struct Watcher {
-    _debouncer: Arc<Mutex<Debounced>>,
-    started: Mutex<mpsc::Receiver<()>>,
-}
-
-impl Watcher {
-    /// Blocks until the folders of the workspace are watched.
-    pub fn wait_started(&self) {
-        // The sender is dropped then.
-        let started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = started.recv();
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -52,8 +37,9 @@ pub enum Event {
     Resync,
 }
 
-/// Sends the events under `root` on `sender` until the watcher is dropped.
-pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<Watcher> {
+/// Sends the events under `root` on `sender`, for as long as mdame runs. The
+/// first one is a `Resync`, once the folders are watched.
+pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<()> {
     let (batches, received) = mpsc::sync_channel(16);
     let handler = move |batch| {
         let _ = batches.send(batch);
@@ -66,23 +52,13 @@ pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<Wa
         root: root.to_owned(),
         watched: HashSet::new(),
     };
-    let debouncer = Arc::new(Mutex::new(debouncer));
-    let weak = Arc::downgrade(&debouncer);
-    let (done, started) = mpsc::channel();
     // Walking the workspace blocks: not on a thread of tokio.
-    std::thread::spawn(move || forward(&received, &weak, folders, &sender, done));
-    Ok(Watcher {
-        _debouncer: debouncer,
-        started: Mutex::new(started),
-    })
+    std::thread::spawn(move || forward(&received, debouncer, folders, &sender));
+    Ok(())
 }
 
 fn config() -> notify_debouncer_full::Config {
     let notify = notify::Config::default()
-        // A symlinked folder can point out of the workspace: its events
-        // would leak outside names, and a link to `/` would watch the whole
-        // disk.
-        .with_follow_symlinks(false)
         // No access events: mdame's own walk opens each folder that the
         // tree shows, and a resync makes each tab walk it again.
         .with_event_kinds(EventKindMask::CORE);
@@ -102,26 +78,14 @@ fn watches_whole_trees() -> bool {
 /// changed the folders that the tree shows.
 fn forward(
     received: &mpsc::Receiver<DebounceEventResult>,
-    debouncer: &Weak<Mutex<Debounced>>,
+    mut debouncer: Debounced,
     mut folders: Folders,
     sender: &broadcast::Sender<Event>,
-    started: mpsc::Sender<()>,
 ) {
-    // `None` once the watcher is dropped.
-    let update = |folders: &mut Folders, batch: &[notify::Event]| {
-        let debouncer = debouncer.upgrade()?;
-        let mut debouncer = debouncer.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(folders.update(&mut debouncer, batch))
-    };
     // Here, not in `start`: watching 15,000 folders takes 0.3 s.
-    if update(&mut folders, &[]).is_none() {
-        return;
-    }
+    folders.update(&mut debouncer, &[]);
     // A tab may have connected during the first walk, and missed changes.
-    // Sent before `wait_started` returns, so that a receiver that
-    // subscribes after it gets only later events.
     let _ = sender.send(Event::Resync);
-    drop(started);
     let mut renamed = Vec::new();
     for first in received {
         // A walk of a large workspace is slow: one walk serves every batch
@@ -131,10 +95,7 @@ fn forward(
             .flat_map(unpack)
             .collect();
         let found = if batch.iter().any(|event| folders.changed_by(event)) {
-            let Some(found) = update(&mut folders, &batch) else {
-                return;
-            };
-            found
+            folders.update(&mut debouncer, &batch)
         } else {
             Vec::new()
         };

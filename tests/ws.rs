@@ -61,7 +61,7 @@ async fn next_text(client: &mut Client) -> String {
 #[tokio::test]
 async fn file_change_reaches_the_tab_with_a_relative_path() {
     let dir = common::tempdir();
-    let (_state, url) = served(common::workspace(dir.path(), &[("docs/a.md", b"# A\n")])).await;
+    let (_state, url) = served(common::watched(dir.path(), &[("docs/a.md", b"# A\n")])).await;
     let mut client = connect(&url).await;
     // On macOS, FSEvents can report the creation of the workspace's files
     // after the watch starts, as in `tests/watch.rs`.

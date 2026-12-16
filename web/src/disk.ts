@@ -4,26 +4,17 @@ import { encodeLines } from "./changes.ts";
 
 /**
  * What the editor does when its file may have changed on disk. `disk` is
- * what a reload would load: null when the file is gone.
+ * the version there, undefined when the file is gone, and `base` is the one
+ * that the editor's text started from.
  */
-export type DiskReaction<T> =
-  | { kind: "ignore" }
-  | { kind: "reload"; disk: T }
-  | { kind: "notice"; disk: T | null };
-
-/**
- * `disk` is the file on disk, or null when it is gone, and `base` is the
- * version that the editor's text started from.
- */
-export function reactToDisk<T extends { version: string }>(
-  disk: T | null,
+export function reactToDisk(
+  disk: string | undefined,
   base: string,
   dirty: boolean,
-): DiskReaction<T> {
+): "ignore" | "reload" | "notice" {
   // Our own save, or the same content written again.
-  if (disk?.version === base) return { kind: "ignore" };
-  if (disk && !dirty) return { kind: "reload", disk };
-  return { kind: "notice", disk };
+  if (disk === base) return "ignore";
+  return disk === undefined || dirty ? "notice" : "reload";
 }
 
 /**

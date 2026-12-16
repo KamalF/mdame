@@ -614,12 +614,12 @@ async function compare(current: Open, refused: boolean) {
   // The file moved meanwhile: the move asks for a check of its new path.
   if (open !== current || current.path !== path) return;
   current.gone = disk === null;
-  const reaction = reactToDisk(disk, current.base, isDirty());
-  if (reaction.kind === "reload") reload(current, reaction.disk);
-  setNotice(current, reaction.kind === "notice" ? noticePanel(current, reaction.disk) : null);
+  const reaction = reactToDisk(disk?.version, current.base, isDirty());
+  if (disk && reaction === "reload") reload(current, disk);
+  setNotice(current, reaction === "notice" ? noticePanel(current, disk) : null);
   // The same text came back on disk, by a rename for example: no notice,
   // but the save did not happen.
-  if (refused && reaction.kind === "ignore") {
+  if (refused && reaction === "ignore") {
     current.error = "Save again: the file was replaced on disk during the save.";
   }
   // A save from another tab adds a revision.

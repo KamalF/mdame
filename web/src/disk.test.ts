@@ -3,24 +3,22 @@ import { EditorState } from "@codemirror/state";
 import fc from "fast-check";
 import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
 
-const v2 = { version: "v2" };
-
 test("a change whose version equals the base is our own save", () => {
-  expect(reactToDisk(v2, "v2", false)).toEqual({ kind: "ignore" });
-  expect(reactToDisk(v2, "v2", true)).toEqual({ kind: "ignore" });
+  expect(reactToDisk("v2", "v2", false)).toBe("ignore");
+  expect(reactToDisk("v2", "v2", true)).toBe("ignore");
 });
 
 test("a change with unsaved edits shows the notice", () => {
-  expect(reactToDisk(v2, "v1", true)).toEqual({ kind: "notice", disk: v2 });
+  expect(reactToDisk("v2", "v1", true)).toBe("notice");
 });
 
 test("a change without unsaved edits reloads", () => {
-  expect(reactToDisk(v2, "v1", false)).toEqual({ kind: "reload", disk: v2 });
+  expect(reactToDisk("v2", "v1", false)).toBe("reload");
 });
 
-test("a removal shows the notice with nothing to reload", () => {
-  expect(reactToDisk(null, "v1", true)).toEqual({ kind: "notice", disk: null });
-  expect(reactToDisk(null, "v1", false)).toEqual({ kind: "notice", disk: null });
+test("a removal shows the notice", () => {
+  expect(reactToDisk(undefined, "v1", true)).toBe("notice");
+  expect(reactToDisk(undefined, "v1", false)).toBe("notice");
 });
 
 test("a reload keeps the cursor between two changes", () => {

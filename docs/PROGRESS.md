@@ -1451,6 +1451,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - `events()` in `watch.rs` still maps the events only: the `id` comes when the event is sent.
   - The test `a_moved_file_keeps_its_id` does a real rename on macOS, so CI there checks what no Mac has checked yet: that APFS keeps the inode and the birth time, and that the event carries them.
   - The checks `move-*` now move the files with a hard link and a removal, which give the events of macOS. Three of them asserted the rule by text: `move-view-created-first` becomes `move-view-link-and-copy`, `move-view-large-candidate` becomes `move-view-large`, and `move-view-folder` moves its folder. New: `move-view-any-file`, `move-editor-changed`.
+- The page reacts once to the events that arrive together. Three timers merged a part of the reactions to each event, and the rest ran for each event: with 5 images on screen, 60 new files made the page ask for images 305 times, and now 5 times. `follow` and `followEditor` become one function. The page follows a rename 50 ms later than before. The check `live-batch` failed before the change.
 
 ## Next
 
@@ -1495,7 +1496,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - The `failed` flag of `editor.ts` may say no more than `editor.openPath() === null` on an editing route. Needs a browser check of a reconnection during a mount.
 
 - From the comment cleanup, for later:
-  - The server could send each batch of the watcher as one WebSocket message. The page could then react once for each batch, instead of waiting 50 ms at three places for the events of one save. Decided on 18 November 2026: a design session comes first. It settles whether a save that splits over two batches of the debouncer still needs the timers, and what a tab with the old page code does with the new messages.
+  - The server could send each batch of the watcher as one WebSocket message. The page could then react at once to each batch. Since the cleanup before 0.3.0, it waits 50 ms at one place, for the events that arrive together. A batch of 100 long paths can pass the write limit of `ws.rs`, 56 KiB, which closes the socket. Decided on 18 November 2026: a design session comes first. It settles whether a save that splits over two batches of the debouncer still needs the timers, and what a tab with the old page code does with the new messages.
 - From the review of milestone 7, for later:
   - The panel's error line and Restore button copy the dialog's `errorLine()` and button styles.
 - Nits deferred by the review of milestone 7:

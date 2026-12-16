@@ -2,8 +2,8 @@ import { isolateHistory } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, type Extension, Prec, Text } from "@codemirror/state";
-import { keymap, type Panel, runScopeHandlers, showPanel } from "@codemirror/view";
+import { type Extension, Prec, Text } from "@codemirror/state";
+import { keymap, runScopeHandlers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { basicSetup, EditorView } from "codemirror";
 import { type ApiError, etagOf, fetchSource, Latest, send, type Source } from "./api.ts";
@@ -87,7 +87,7 @@ const palette = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: tint("--fg", 4) },
   // The completion list: its text has the page's colour.
   ".cm-tooltip": { backgroundColor: "var(--bg-raised)", border: "1px solid var(--border)" },
-  // The panels: the notice of a change on disk, and the search.
+  // The panels, such as the search.
   ".cm-panels": { backgroundColor: "var(--bg-sunken)", color: "var(--fg)" },
   ".cm-panels-top": { borderBottom: "1px solid var(--border)" },
   ".cm-panels-bottom": { borderTop: "1px solid var(--border)" },
@@ -121,7 +121,6 @@ const look: Extension = [
 ];
 
 let open: Open | null = null;
-const notice = new Compartment();
 const mounts = new Latest();
 let onState: (state: EditorState) => void = () => {};
 
@@ -184,7 +183,6 @@ export async function mount(
         EditorView.domEventHandlers({ keydown: (event, view) => runScopeHandlers(view, event, FIRST) }),
       ),
       look,
-      notice.of([]),
       revisions.diffMode.of([]),
       spellcheck(),
       pasteImages(
@@ -435,7 +433,6 @@ export function toggleRevisions() {
     saved: () => current.saved,
     lastSeen: () => lastSeen(current.path),
     look,
-    notice: () => current.view.dom.querySelector(".mdame-disk-notice") !== null,
   };
   current.split.append(revisions.show(current.view, current.path, actions));
   report();
@@ -614,7 +611,7 @@ async function compare(current: Open, refused: boolean) {
   current.gone = disk === null;
   const reaction = reactToDisk(disk?.version, current.base, isDirty());
   if (disk && reaction === "reload") reload(current, disk);
-  setNotice(current, reaction === "notice" ? noticePanel(current, disk) : null);
+  setNotice(current, reaction === "notice" ? diskNotice(current, disk) : null);
   // The same text came back on disk, by a rename for example: no notice,
   // but the save did not happen.
   if (refused && reaction === "ignore") {
@@ -639,16 +636,16 @@ function reload(current: Open, disk: Source) {
   report();
 }
 
-function setNotice(current: Open, panel: Panel | null) {
-  current.view.dispatch({
-    effects: notice.reconfigure(panel ? showPanel.of(() => panel) : []),
-  });
-  if (panel) revisions.showInline();
+/** Above the text, or the panes of the side-by-side layout. */
+function setNotice(current: Open, notice: HTMLElement | null) {
+  const host = current.view.dom.parentElement!;
+  host.querySelector(":scope > .mdame-disk-notice")?.remove();
+  if (notice) host.prepend(notice);
 }
 
 /** `disk` is null when the file is gone: Recreate takes the place of Reload
  * and Overwrite. */
-function noticePanel(current: Open, disk: Source | null): Panel {
+function diskNotice(current: Open, disk: Source | null): HTMLElement {
   const dom = document.createElement("div");
   dom.className = "mdame-disk-notice";
   dom.setAttribute("role", "alert");
@@ -685,7 +682,7 @@ function noticePanel(current: Open, disk: Source | null): Panel {
     });
     dom.append(recreateButton);
   }
-  return { dom, top: true };
+  return dom;
 }
 
 function recreate(current: Open) {

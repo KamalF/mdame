@@ -37,8 +37,10 @@
 }
 
 .mdame-editor {
-  flex: 0 0 calc(var(--split) * 100%);
+  display: flex;
   min-width: 0;
+  flex: 0 0 calc(var(--split) * 100%);
+  flex-direction: column;
 }
 
 .mdame-split:is(.preview-hidden, .diff-mode) .mdame-editor {
@@ -58,19 +60,20 @@
   background: var(--bg-sunken);
 }
 
-.mdame-editor .cm-editor {
-  height: 100%;
+.mdame-editor > .cm-editor {
+  min-height: 0;
+  flex: 1;
 }
 
 /* Side by side: two read-only panes in place of the editor, which keeps
    the inline diff for the counts and the restore. */
-.mdame-split.side-by-side .mdame-editor {
-  display: none;
+.mdame-split.side-by-side .mdame-editor > .cm-editor {
+  display: none !important;
 }
 
 .mdame-side {
+  min-height: 0;
   flex: 1;
-  min-width: 0;
   overflow-y: auto;
 }
 
@@ -94,7 +97,7 @@
   overflow-y: auto;
 }
 
-:is(.mdame-editor, .mdame-side) .cm-scroller {
+.mdame-editor .cm-scroller {
   font-family: var(--font-mono);
 }
 

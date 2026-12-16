@@ -8,6 +8,7 @@
   .mdame-frame,
   #mdame-content,
   .mdame-split,
+  .mdame-editor,
   .mdame-preview {
     display: block;
     height: auto;

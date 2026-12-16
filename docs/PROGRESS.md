@@ -1441,6 +1441,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
 - The new-file dialog stays open until the file exists: a `submit` listener cancels the close. Before, each Enter closed it, an error opened it again, and the code cleared `returnValue` so that Esc would not create the file. The check `new-file` passes before and after.
 - `reactToDisk` answers with one of three words, `"ignore"`, `"reload"` or `"notice"`. It gave back the `disk` that its caller had passed.
 - `preview.ts` alone decides what the preview keeps: it keeps its last render when mdame is away, as it did when mdame is busy. Four callers in `editor.ts` tested `isHeld()` for this. A preview shown for the first time while mdame is away now says why it is empty. The limit of 1 MB uses the size of a `Blob`, in place of a function and its test.
+- The notice of a change on disk is an element above the text, and the panes of side by side go in the same box. So the panes stay when a notice comes, with the notice above them, and its buttons work there. Before, the notice was a panel inside the editor, which side by side hides, so a callback in each direction brought the editor back. The check is `notice-side`. The check `side-by-side-back` now looks at the box of CodeMirror, not at the one around it. The printed text of the editor keeps its pages and lines.
 
 ## Next
 

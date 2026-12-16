@@ -23,6 +23,8 @@ export interface FileView {
   /** Null for an image, and over 1 MB. */
   source: string | null;
   family: string;
+  /** The same after a move of the file. */
+  id: string | null;
   modified: number;
   size: number;
   too_large: boolean;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { concerns, type LiveEvent, isWithin, movedPath, movedTo, react, retryDelay } from "./live.ts";
+import { asRename, concerns, type LiveEvent, isWithin, movedPath, movedTo, react, retryDelay } from "./live.ts";
 
 test("retryDelay doubles from 500 ms and stops at 10 s", () => {
   expect([0, 1, 2, 3, 4, 5, 6].map(retryDelay)).toEqual([
@@ -77,4 +77,15 @@ test("concerns names the open file, a folder holding it, and either end of a ren
   for (const [event, expected] of cases) {
     expect(concerns(event, "docs/a.md")).toBe(expected);
   }
+});
+
+test("asRename takes a creation of the open file at another path as its rename", () => {
+  const open = { path: "a.md", id: "1-2" };
+  const created = (path: string, id?: string): LiveEvent => ({ type: "created", path, id });
+  expect(asRename(created("docs/b.md", "1-2"), open)).toEqual({ type: "renamed", from: "a.md", to: "docs/b.md" });
+  // A copy, a save of the file itself, a file system with no birth time, no file open.
+  expect(asRename(created("b.md", "3-4"), open).type).toBe("created");
+  expect(asRename(created("a.md", "1-2"), open).type).toBe("created");
+  expect(asRename(created("b.md"), { path: "a.md", id: null }).type).toBe("created");
+  expect(asRename(created("b.md", "1-2"), undefined).type).toBe("created");
 });

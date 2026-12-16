@@ -1,7 +1,7 @@
 use crate::app::{
     Access, AppState, OPENED_CODE_LIFE, OpenCode, PRINTED_CODE_LIFE, hex, print_urls,
 };
-use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, RENDER_LIMIT, SaveError, View};
+use crate::document::{self, EDIT_LIMIT, IMAGE_LIMIT, SaveError, View};
 use crate::error::{ApiError, io_message};
 use crate::history::{self, Revision};
 use crate::keys::Bindings;
@@ -314,15 +314,14 @@ fn cookie_has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {
         .any(|(key, value)| key == name && same_secret(value, token))
 }
 
-/// The reads that only the revisions panel of the editor sends. The view
-/// sends `GET /api/source` too, to find where its file moved.
-const EDITOR_READS: [&str; 2] = ["/api/history", "/api/history/view"];
+/// The reads that only the editor sends.
+const EDITOR_READS: [&str; 3] = ["/api/source", "/api/history", "/api/history/view"];
 
 /// `--read-only` refuses each request that a read-only page never sends:
 /// the writes, the preview of the editor, which renders text that the
-/// client sends and so can keep a core busy for hours, and the revisions of
-/// the editor, whose text of up to 8 MB an answer holds whole. After the
-/// guard: a request without the token learns nothing.
+/// client sends and so can keep a core busy for hours, and the reads of the
+/// editor, whose text of up to 8 MB an answer holds whole. After the guard:
+/// a request without the token learns nothing.
 async fn refuse_edits(
     State(app): State<Arc<AppState>>,
     req: Request,
@@ -497,16 +496,7 @@ async fn source(
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Query(FileQuery { path }) = query?;
-    // A read-only page asks only to compare a moved file with the `source`
-    // of its view: a longer text cannot match, and its answer, which a
-    // client that reads slowly makes mdame hold, can be 50 MB.
-    let limit = if app.read_only {
-        RENDER_LIMIT
-    } else {
-        EDIT_LIMIT
-    };
-    let read = move |dir: &Dir, path: &str| document::source(dir, path, limit);
-    let source = on_file(app, path, file_error, read).await?;
+    let source = on_file(app, path, file_error, document::source).await?;
     Ok(([(header::ETAG, etag(&source.version))], Json(source)))
 }
 

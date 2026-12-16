@@ -1,6 +1,7 @@
 /** What `/ws` sends. */
 export type LiveEvent =
-  | { type: "changed" | "created" | "removed"; path: string }
+  | { type: "changed" | "removed"; path: string }
+  | { type: "created"; path: string; id?: string }
   | { type: "renamed"; from: string; to: string }
   | { type: "resync" };
 
@@ -24,6 +25,23 @@ function isIgnoreFile(path: string): boolean {
 export function movedTo(event: LiveEvent, open: string): string | null {
   if (event.type !== "renamed" || isWithin(open, event.to)) return null;
   return movedPath(open, event.from, event.to);
+}
+
+/** A file that the page loaded. `id` stays the same when the file moves. */
+export interface Loaded {
+  path: string;
+  id: string | null;
+}
+
+/** `event`, or the rename of `open` that it stands for. FSEvents never
+ * tells the side of a rename: on macOS, it comes as the removal of the old
+ * path and the creation of the new one, in either order, maybe in two
+ * batches. */
+export function asRename(event: LiveEvent, open: Loaded | undefined): LiveEvent {
+  if (event.type !== "created" || !open?.id || event.id !== open.id || event.path === open.path) {
+    return event;
+  }
+  return { type: "renamed", from: open.path, to: event.path };
 }
 
 export type Reaction =

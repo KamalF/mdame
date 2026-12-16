@@ -32,6 +32,7 @@ export interface Opening {
 /** What the status bar shows while editing. */
 export interface EditorState {
   path: string;
+  id: string | null;
   modified: number;
   dirty: boolean;
   error: string | null;
@@ -47,6 +48,8 @@ interface Open {
   /** The version on disk that the text started from: a save sends it in
    * `If-Match`. */
   base: string;
+  /** As in `Source`. */
+  id: string | null;
   saved: EditorView["state"]["doc"];
   /** The file is gone from disk: the text is in no file, so leaving asks
    * first. */
@@ -125,6 +128,7 @@ function report() {
   if (!open) return;
   onState({
     path: open.path,
+    id: open.id,
     modified: open.modified,
     // Undoing back to the saved text clears the dot.
     dirty: isDirty(),
@@ -240,6 +244,7 @@ export async function mount(
     split,
     previewPane,
     base: source.version,
+    id: source.id,
     saved: view.state.doc,
     gone: false,
     modified: source.modified,
@@ -440,15 +445,6 @@ export function onClose(close: () => void) {
   closer = close;
 }
 
-let follower: (path: string, base: string) => Promise<boolean> = async () => false;
-
-/** `follow` runs when a check finds the file gone, with the version that
- * the text started from. It tells whether the editor followed the file to
- * a new path: on macOS, a rename comes as a removal and a creation. */
-export function onGone(follow: (path: string, base: string) => Promise<boolean>) {
-  follower = follow;
-}
-
 setVimCommands({
   save,
   close: () => closer(),
@@ -539,16 +535,10 @@ async function compare(current: Open, refused: boolean) {
       return;
     }
   }
-  if (open !== current) return;
-  // Before the notice, which would show for a moment.
-  if (disk === null && !current.gone && (await follower(path, current.base))) {
-    if (refused) current.error = "Save again: the file moved on disk during the save.";
-    report();
-    return;
-  }
   // The file moved meanwhile: the move asks for a check of its new path.
   if (open !== current || current.path !== path) return;
   current.gone = disk === null;
+  if (disk) current.id = disk.id;
   // A refused save counts as unsaved edits. Restore can save the text that
   // the editor loaded: a silent reload would then drop the restore.
   const reaction = reactToDisk(disk?.version, current.base, refused || isDirty());

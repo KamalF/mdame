@@ -309,7 +309,7 @@ export async function mount(
   el.replaceChildren(header, list);
 
   // Until this tree comes, no event asks for one.
-  let fetchedText = await whileBusy(treeText);
+  let fetchedText = await whileBusy(() => treeText());
   let fetched: TreeNode = JSON.parse(fetchedText);
   // The page can show another file while the tree loads.
   current = latest;
@@ -596,7 +596,11 @@ export async function mount(
   }
 
   refetch = async () => {
-    const text = await trees.ask(treeText);
+    const signal = trees.next();
+    const text = await whileBusy(() => treeText(signal)).catch((error) => {
+      if (!signal.aborted) throw error;
+      return null;
+    });
     if (text === null) return null;
     // An event in a large folder gives the same tree, often.
     if (text === fetchedText) return allFiles.length;

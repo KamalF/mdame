@@ -2,7 +2,7 @@ import "../styles/content.css";
 // After content.css, whose rules it overrides on paper.
 import "../styles/print.css";
 import { Idiomorph } from "idiomorph";
-import { api, type ApiError, Latest } from "./api.ts";
+import { api, type ApiError, Latest, whileBusy } from "./api.ts";
 import { clearBars, drawBars } from "./bars.ts";
 import { Seen } from "./changes.ts";
 import { copy } from "./copy.ts";
@@ -38,7 +38,8 @@ export function message(el: HTMLElement, ...texts: string[]) {
   el.replaceChildren(...lines);
 }
 
-let request = 0;
+/** The newest render of the view. */
+const renders = new Latest();
 /** The file on screen. */
 let shown: { path: string; file: FileView } | undefined;
 
@@ -111,10 +112,10 @@ export async function showFile(
     place();
     return shown.file;
   }
-  const id = ++request;
+  const signal = renders.next();
   shown = undefined;
   leaveFor(path);
-  const file = await fetchFile(el, path, id);
+  const file = await fetchFile(el, path, signal);
   if (!file) return null;
   shown = { path, file };
   onScreen = { path, source: file.source };
@@ -132,7 +133,7 @@ export async function showFile(
   highlightAll(article);
   themes.set(article, isDark());
   renderDiagrams(article).then(() => {
-    if (id !== request) return;
+    if (signal.aborted) return;
     // A diagram above the `#…` target moves it once drawn.
     place();
     // A bar on a diagram marks the drawing, not its code.
@@ -148,13 +149,13 @@ export async function showFile(
  */
 export async function refreshFile(el: HTMLElement, path: string): Promise<FileView | null> {
   if (shown?.path !== path) return showFile(el, path);
-  const id = ++request;
-  const file = await fetchFile(el, path, id);
+  const signal = renders.next();
+  const file = await fetchFile(el, path, signal);
   if (!file) return null;
   const onPage = el.querySelector<HTMLElement>(":scope > article")!;
   const article = articleFor(file.html);
   const change = await prepare(article, onPage);
-  if (id !== request) return null;
+  if (signal.aborted) return null;
   shown = { path, file };
   onScreen = { path, source: file.source };
   clearBars(onPage);
@@ -326,19 +327,21 @@ export function renameShown(path: string) {
   shown = { ...shown, path };
 }
 
-/** The requests of the view. While mdame is busy rendering other files,
- * the view keeps what it shows and asks again. */
-const views = new Latest();
-
-/** The file, or null when it failed or request `id` is no longer the latest. */
-async function fetchFile(el: HTMLElement, path: string, id: number): Promise<FileView | null> {
+/** The file, or null when it failed or a later render aborted `signal`.
+ * While mdame is busy rendering other files, the view keeps what it shows
+ * and asks again. */
+async function fetchFile(
+  el: HTMLElement,
+  path: string,
+  signal: AbortSignal,
+): Promise<FileView | null> {
   try {
     const url = `/api/file?path=${encodeURIComponent(path)}`;
-    const file = await views.ask((signal) => api<FileView>("GET", url, undefined, signal));
-    return id === request ? file : null;
+    const file = await whileBusy(() => api<FileView>("GET", url, undefined, signal));
+    return signal.aborted ? null : file;
   } catch (error) {
     // A click on another file meanwhile wins over this answer.
-    if (id !== request) return null;
+    if (signal.aborted) return null;
     shown = undefined;
     notFound(el, path, error as ApiError);
     return null;
@@ -448,8 +451,7 @@ function notFound(el: HTMLElement, path: string, error: ApiError) {
 /** Forgets the file on screen, as another screen replaces it: the next
  * `showFile` renders it anew. `editing` is the file that the editor opens. */
 export function forget(editing: string | null = null) {
-  request++;
-  views.abort();
+  renders.abort();
   shown = undefined;
   leaveFor(editing);
 }

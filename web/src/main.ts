@@ -2,7 +2,7 @@ import "../styles/fonts.css";
 import "../styles/base.css";
 import "../styles/layout.css";
 import "../styles/components.css";
-import { api, errorFrom, exists, isHeld, request, setHold, type State } from "./api.ts";
+import { api, errorFrom, exists, isHeld, Latest, request, setHold, type State } from "./api.ts";
 import { ChangeList, changesItem } from "./changelist.ts";
 import { copyButton, copyFailure, writeClipboard } from "./copy.ts";
 import { askNewFile, confirmDiscard } from "./dialogs.ts";
@@ -191,7 +191,7 @@ function editUrl(path: string): string {
   return "/edit/" + sidebar.encodePath(path);
 }
 
-let routes = 0;
+const routes = new Latest();
 
 /** The sidebar and the list of changes mark `path` as the open file. */
 function markOpen(path: string | null) {
@@ -208,21 +208,21 @@ function showRoute(opening: Opening = {}) {
     history.replaceState(null, "", sidebar.viewUrl(route().path!) + location.hash);
   }
   const { path, editing } = route();
-  const id = ++routes;
+  const signal = routes.next();
   markOpen(path);
   if (editing && path) {
     fileStatus.replaceChildren();
     loadEditor().then(
       (loaded) => {
         // Another route may have come during the first load.
-        if (id !== routes) return;
+        if (signal.aborted) return;
         // Before `forget`: the editor of another file leaves it.
         loaded.unmount();
         view.forget(path);
         loaded.mount(content, path, showEditStatus, opening);
       },
       () => {
-        if (id !== routes) return;
+        if (signal.aborted) return;
         view.forget(path);
         view.message(content, "Reload the page once mdame is back: the editor did not load.");
       },

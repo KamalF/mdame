@@ -1432,6 +1432,7 @@ Decided on 15 and 16 December 2026. Kamal asked for tests of every feature with 
   - The file holds the boot id of the machine, for a home folder that two machines share over NFS. Not tested on NFS.
   - Checked with the release binary, with a state folder of its own: 107 checks on paths, hosts, several servers, a stopped or killed mdame, the token file and the state folder in each bad state, a root that moved, 16 commands and 4 starts at once. Also two network namespaces with one state folder, and a `flock` that fails. A handoff takes 5 ms, as before.
 - The divider of the editor uses the resize handle of the sidebar: `resize.ts` takes the place of `split.ts` and of its copy in `sidebar.ts`. So the divider cancels `mousedown` too: a drag selects no text without the class `is-resizing`, and the focus stays in the editor, where 0.2.3 moved it to the divider. The stored sizes keep their keys and their units. The check is `split-drag`.
+- `Latest` gives an `AbortSignal` that tells work whether newer work replaced it. It takes the place of three counters (the render of the view, the route, the mount of the editor), of the controller of the search panel, and of its own `ask`.
 
 ## Next
 

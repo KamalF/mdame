@@ -1,4 +1,4 @@
-import { api } from "./api.ts";
+import { api, Latest } from "./api.ts";
 import type { Block } from "./changes.ts";
 
 /** What `/api/search` answers. */
@@ -97,7 +97,7 @@ export function openSearch(onOpen: (path: string, line: number) => void) {
   let phrase = "";
   let files: FileMatches[] = [];
   let chosen = 0;
-  let inFlight: AbortController | null = null;
+  const searches = new Latest();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function open(path: string, line: number) {
@@ -187,8 +187,7 @@ export function openSearch(onOpen: (path: string, line: number) => void) {
   }
 
   async function search() {
-    inFlight?.abort();
-    inFlight = null;
+    const signal = searches.next();
     phrase = field.value;
     if (phrase.length < 3) {
       files = [];
@@ -197,14 +196,12 @@ export function openSearch(onOpen: (path: string, line: number) => void) {
       status.textContent = phrase ? "Type 3 characters or more." : "";
       return;
     }
-    const controller = new AbortController();
-    inFlight = controller;
     try {
       const url = `/api/search?q=${encodeURIComponent(phrase)}`;
-      const results = await api<Results>("GET", url, undefined, controller.signal);
-      if (inFlight === controller) show(results);
+      const results = await api<Results>("GET", url, undefined, signal);
+      if (!signal.aborted) show(results);
     } catch (error) {
-      if (inFlight === controller) status.textContent = (error as Error).message;
+      if (!signal.aborted) status.textContent = (error as Error).message;
     }
   }
 
@@ -233,7 +230,7 @@ export function openSearch(onOpen: (path: string, line: number) => void) {
   });
   dialog.addEventListener("close", () => {
     clearTimeout(timer);
-    inFlight?.abort();
+    searches.abort();
     dialog.remove();
   });
   dialog.showModal();

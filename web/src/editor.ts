@@ -6,7 +6,7 @@ import { Compartment, type Extension, Prec, Text } from "@codemirror/state";
 import { keymap, type Panel, runScopeHandlers, showPanel } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { basicSetup, EditorView } from "codemirror";
-import { type ApiError, etagOf, fetchSource, isHeld, send, type Source } from "./api.ts";
+import { type ApiError, etagOf, fetchSource, isHeld, Latest, send, type Source } from "./api.ts";
 import { lineBreakOf, reactToDisk, reloadChanges } from "./disk.ts";
 import { FIRST, formatKeys } from "./format.ts";
 import { pasteImages } from "./paste.ts";
@@ -122,7 +122,7 @@ const look: Extension = [
 
 let open: Open | null = null;
 const notice = new Compartment();
-let request = 0;
+const mounts = new Latest();
 let onState: (state: EditorState) => void = () => {};
 
 function report() {
@@ -161,7 +161,7 @@ export async function mount(
   opening: Opening = {},
 ) {
   unmount();
-  const id = ++request;
+  const signal = mounts.next();
   onState = listener;
   failed = false;
   missed = false;
@@ -169,12 +169,12 @@ export async function mount(
   try {
     source = await fetchSource(path);
   } catch (error) {
-    if (id !== request) return;
+    if (signal.aborted) return;
     failed = true;
     message(el, (error as ApiError).message);
     return;
   }
-  if (id !== request) return;
+  if (signal.aborted) return;
   const view = new EditorView({
     doc: source.content,
     extensions: [
@@ -411,7 +411,7 @@ export function unmount() {
     const { path, saved, lineBreak } = open;
     editorClosed(path, saved.sliceString(0, saved.length, lineBreak));
   }
-  request++;
+  mounts.abort();
   revisions.hide();
   preview.stop();
   // Its listener holds the closed editor and its whole text.

@@ -152,6 +152,8 @@ export function openHelp(version: string, readOnly: boolean) {
   const dialog = modal("mdame-help-title", "Keyboard shortcuts", [...body, note, footer], [close]);
   dialog.classList.add("mdame-help");
   close.focus();
+  // In a short window, the focus scrolled the help to its end.
+  dialog.scrollTop = 0;
   dialog.addEventListener("close", () => dialog.remove());
 }
 

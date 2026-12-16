@@ -620,9 +620,9 @@ addEventListener("keydown", (event: KeyboardEvent) => {
   // Esc in a dialog or a menu closes it.
   // Focus may have left the dialog for the page, after a click on its text.
   if (document.querySelector("dialog[open], :popover-open")) return;
-  // With the overlay open, Esc only closes it: the sidebar's own listener,
-  // which runs after this one, does it.
-  if (!route().editing || sidebar.isOverlayOpen() || editor?.ownsEscape()) return;
+  // With the overlay of the sidebar open, Esc only closes it.
+  if (sidebar.closeSidebarOverlay()) return;
+  if (!route().editing || editor?.ownsEscape()) return;
   // Otherwise the browser applies this Esc to the dialog that it opens,
   // which closes at once.
   event.preventDefault();

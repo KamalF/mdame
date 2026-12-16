@@ -322,56 +322,38 @@ function refreshContent(path: string) {
   });
 }
 
-let contentTimer: ReturnType<typeof setTimeout> | undefined;
-
-/** A save often arrives as several events in one batch: they share one
- * render. */
-function refreshContentSoon(path: string) {
-  clearTimeout(contentTimer);
-  contentTimer = setTimeout(() => {
-    if (path === sidebar.pathFromUrl(location.pathname)) refreshContent(path);
-  }, 50);
+/** Loads the open file again, in the editor or in the view. */
+function refreshOpen(path: string) {
+  if (editedPath() !== null || route().editing) editor?.checkDisk();
+  else refreshContent(path);
 }
 
-let diskTimer: ReturnType<typeof setTimeout> | undefined;
-
-/** The events of one save share one check. */
-function checkDiskSoon() {
-  clearTimeout(diskTimer);
-  diskTimer = setTimeout(() => editor?.checkDisk(), 50);
-}
-
-let treeTimer: ReturnType<typeof setTimeout> | undefined;
-
-/** Each request walks the whole folder: the events of one batch, which
- * arrive together, share one. */
 function refreshTree() {
-  clearTimeout(treeTimer);
-  treeTimer = setTimeout(() => {
-    sidebar.refreshTree().then((count) => {
-      if (count === null) return;
-      fileCount = count;
-      // The empty-workspace page and "Choose a file" depend on the count.
-      if (!route().path) showContent(null);
-    });
-  }, 50);
+  sidebar.refreshTree().then((count) => {
+    if (count === null) return;
+    fileCount = count;
+    // The empty-workspace page and "Choose a file" depend on the count.
+    if (!route().path) showContent(null);
+  });
 }
 
-/** Keeps showing the open file, or a file in a folder, after a rename. */
-async function follow(moved: string) {
-  // As in showContent: the editor may still be on screen.
-  if (editedPath() !== null) return;
-  const current = sidebar.pathFromUrl(location.pathname);
-  if (!current) return;
+/** Keeps the open file after its rename, or the rename of a folder that
+ * holds it. */
+async function follow(from: string, to: string) {
   // An editor that saves by renaming the file to a backup writes it again
   // at once, possibly in the next batch: the page stays on the file.
-  const stayed = await exists(view.rawUrl(current));
-  if (sidebar.pathFromUrl(location.pathname) !== current) return;
-  if (stayed) {
-    refreshContent(current);
-    return;
+  const stayed = await exists(view.rawUrl(from));
+  const edited = editedPath();
+  if ((edited ?? route().path) !== from) return;
+  // An editor that still mounts has no path yet, and shows why it fails.
+  if (stayed || (edited === null && route().editing)) {
+    refreshOpen(from);
+  } else if (edited !== null) {
+    moveEditor(from, to);
+    editor?.checkDisk();
+  } else {
+    showMoved(from, to);
   }
-  showMoved(current, moved);
 }
 
 /** The view shows `to`, where its file `from` moved. */
@@ -384,17 +366,6 @@ function showMoved(from: string, to: string) {
   else view.renameSeen(from, to);
   markOpen(to);
   refreshContent(to);
-}
-
-/** Keeps the file of the editor after a rename, as `follow` does for the
- * view. */
-async function followEditor(from: string, to: string) {
-  // An editor that saves by renaming the file to a backup writes it again
-  // at once, possibly in the next batch: the editor stays on the file.
-  const stayed = await exists(view.rawUrl(from));
-  if (editedPath() !== from) return;
-  if (!stayed) moveEditor(from, to);
-  checkDiskSoon();
 }
 
 /** The editor follows its file from `from` to `to`. */
@@ -412,30 +383,35 @@ function moveEditor(from: string, to: string) {
   editor?.rename(to);
 }
 
-function onEvent(sent: live.LiveEvent) {
+/** The events that the page has not reacted to yet. */
+let batch: live.LiveEvent[] = [];
+
+/** The events of one batch of the watcher, such as those of one save,
+ * arrive together: they share one reaction. */
+function onEvent(event: live.LiveEvent) {
+  if (batch.push(event) === 1) setTimeout(react, 50);
+}
+
+function react() {
+  const events = batch.map((event) => live.asRename(event, loadedFile));
+  batch = [];
   // Until the state check after a reconnection: it refetches everything.
   if (isHeld()) return;
-  const event = live.asRename(sent, loadedFile);
-  changes.apply(event, route().path);
-  changesStatus.update(changes.paths);
-  const current = sidebar.pathFromUrl(location.pathname);
-  const reaction = live.react(event, current, sidebar.orderDependsOn);
-  if (reaction.kind === "reload") {
+  if (events.some(({ type }) => type === "resync")) {
     refresh();
     return;
   }
-  if (reaction.tree) refreshTree();
+  for (const event of events) changes.apply(event, route().path);
+  changesStatus.update(changes.paths);
+  if (events.some((event) => live.changesTree(event, sidebar.orderDependsOn))) refreshTree();
   view.refreshImages(content);
-  const edited = editedPath();
-  const editedTo = edited === null ? null : live.movedTo(event, edited);
-  // An editor that is still mounting has no path yet, but its file may
-  // change after the mount read it.
-  const { path, editing } = route();
-  const checked = edited ?? (editing ? path : null);
-  if (edited !== null && editedTo !== null) followEditor(edited, editedTo);
-  else if (checked !== null && live.concerns(event, checked)) checkDiskSoon();
-  if (reaction.followTo) follow(reaction.followTo);
-  else if (reaction.refresh && current) refreshContentSoon(current);
+  // While the discard dialog of a Back is open, the address already names
+  // the next page but the editor is still on screen.
+  const open = editedPath() ?? route().path;
+  if (open === null) return;
+  const to = live.movedTo(events, open);
+  if (to !== null) follow(open, to);
+  else if (events.some((event) => live.concerns(event, open))) refreshOpen(open);
 }
 
 function go(url: string) {

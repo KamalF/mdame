@@ -20,11 +20,21 @@ function isIgnoreFile(path: string): boolean {
   return name === ".gitignore" || name === ".ignore";
 }
 
-/** Where `event` moved `open`, or null. Not when it moved a file onto
+/** Whether `event` can change the tree. `dated(path)` tells whether a change
+ * to `path` can move it in the sort. */
+export function changesTree(event: LiveEvent, dated: (path: string) => boolean): boolean {
+  return event.type !== "changed" || dated(event.path) || isIgnoreFile(event.path);
+}
+
+/** Where `events` moved `open`, or null. Not when they moved a file onto
  * `open`: an editor that saves through a backup renames the backup back. */
-export function movedTo(event: LiveEvent, open: string): string | null {
-  if (event.type !== "renamed" || isWithin(open, event.to)) return null;
-  return movedPath(open, event.from, event.to);
+export function movedTo(events: readonly LiveEvent[], open: string): string | null {
+  let path = open;
+  for (const event of events) {
+    if (event.type !== "renamed" || isWithin(path, event.to)) continue;
+    path = movedPath(path, event.from, event.to) ?? path;
+  }
+  return path === open ? null : path;
 }
 
 /** A file that the page loaded. `id` stays the same when the file moves. */
@@ -44,30 +54,8 @@ export function asRename(event: LiveEvent, open: Loaded | undefined): LiveEvent 
   return { type: "renamed", from: open.path, to: event.path };
 }
 
-export type Reaction =
-  | { kind: "reload" }
-  | { kind: "update"; tree: boolean; refresh: boolean; followTo: string | null };
-
-/**
- * `open` is the file on screen, and `dated(path)` whether a change to
- * `path` can move it in the tree's sort.
- */
-export function react(
-  event: LiveEvent,
-  open: string | null,
-  dated: (path: string) => boolean,
-): Reaction {
-  if (event.type === "resync") return { kind: "reload" };
-  const tree = event.type !== "changed" || dated(event.path) || isIgnoreFile(event.path);
-  const update = { kind: "update", tree, refresh: false, followTo: null } as const;
-  if (!open) return update;
-  const followTo = movedTo(event, open);
-  if (followTo) return { ...update, followTo };
-  // Asks again rather than show "Not found": a save, or a folder moved
-  // in, can bring the file back.
-  return { ...update, refresh: concerns(event, open) };
-}
-
+/** Whether `event` can change the file at `open`. A removal counts too: the
+ * file may be back already, after a save or a folder moved in. */
 export function concerns(event: LiveEvent, open: string): boolean {
   if (event.type === "resync") return false;
   const paths = event.type === "renamed" ? [event.from, event.to] : [event.path];

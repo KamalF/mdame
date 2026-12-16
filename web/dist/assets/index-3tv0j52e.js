@@ -1,1 +1,0 @@
-import{Je,Do,Xo,Bo,al}from"./main-pxk8v0f9.js";import"./main-t28bm0dr.js";import"./main-etsf0y5p.js";import"./main-bb8bz7ag.js";export{al as javascript,Je as javascriptLanguage,Xo as jsxLanguage,Bo as tsxLanguage,Do as typescriptLanguage};

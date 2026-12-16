@@ -260,8 +260,9 @@ with Enhanced spell check, it sends the text that you edit to its vendor.
 
 ## Design, tests and reviews
 
-I made the design decisions, and Claude Code wrote most of the code. mdame was
-built in 10 milestones.
+Up to 0.2.3, I made the design decisions, and Claude Code wrote most of the
+code. For 0.3.0, I chose the features and the main trade-offs, and Claude Code
+designed and wrote the rest on its own. The first release took 10 milestones.
 
 ### Design
 
@@ -285,11 +286,14 @@ release, CI installs mdame with Homebrew, and checks that it starts.
 
 ### Reviews
 
-Before each commit, I read its code and checked that I understood it. At the
-end of each milestone, fresh Claude Code sessions reviewed the whole milestone,
-in rounds. The fixes got their own commits. The loop stopped when
-a round found nothing that needed a fix, after 2 to 29 rounds. From milestone
-5, a manual checklist in the browser then closed each milestone.
+At the end of each milestone, fresh Claude Code sessions reviewed the whole
+milestone, in rounds. The fixes got their own commits. The loop stopped when
+a round found nothing that needed a fix, after 2 to 29 rounds.
+
+Up to 0.2.3, I read the code of each commit before it went in, and checked that
+I understood it. From milestone 5, a manual checklist in the browser then closed
+each milestone. I did neither for 0.3.0: scripts tested each feature instead,
+with the release binary in Chromium and Firefox on Linux.
 
 ## Credits
 

@@ -80,7 +80,8 @@ pub fn start(root: &Path, sender: broadcast::Sender<Event>) -> notify::Result<()
     let folders = Folders {
         root: root.to_owned(),
         watched,
-        lost: false,
+        // The root may have refused its watch.
+        lost: true,
     };
     let dir = Dir::open_ambient_dir(root, ambient_authority())?;
     // Walking the workspace blocks: not on a thread of tokio.

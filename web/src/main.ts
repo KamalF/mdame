@@ -423,6 +423,12 @@ function go(url: string) {
   editingFromView = false;
   history.pushState(null, "", url);
   sidebar.closeSidebarOverlay();
+  // A target that the user picked, such as a match of the search, wins over
+  // the place of the editor.
+  if (location.hash) {
+    closeEditor();
+    closedAt = null;
+  }
   showRoute();
 }
 

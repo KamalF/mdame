@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::os::fd::AsFd;
@@ -6,6 +7,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use cap_std::fs::{Dir, File, Metadata, MetadataExt, OpenOptions};
+use rustix::fs::AtFlags;
+#[cfg(not(target_os = "linux"))]
+use rustix::fs::statat;
+#[cfg(target_os = "linux")]
+use rustix::fs::{StatxFlags, statx};
 use serde::Serialize;
 
 use crate::error::io_message;
@@ -469,11 +475,33 @@ fn too_large() -> io::Error {
 /// birth time, since ext4 gives the number of a removed file to the next new
 /// one. `None` if the file system has no birth time. A link has an id of its
 /// own, since it moves without its target.
+///
+/// Not from the metadata of cap-std: it panics on a modified time that is
+/// out of range, and has no birth time in a static build for a file in a
+/// subfolder.
 pub fn file_id(dir: &Dir, path: &str) -> Option<String> {
-    let metadata = dir.symlink_metadata(path).ok()?;
-    let born = metadata.created().ok()?.into_std();
-    let born = born.duration_since(UNIX_EPOCH).ok()?.as_nanos();
-    Some(format!("{}-{born}", metadata.ino()))
+    let path = Path::new(path);
+    let name = path.file_name()?;
+    match path.parent()? {
+        folder if folder.as_os_str().is_empty() => id_in(dir, name),
+        folder => id_in(&dir.open_dir(folder).ok()?, name),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn id_in(folder: &Dir, name: &OsStr) -> Option<String> {
+    let wanted = StatxFlags::INO | StatxFlags::BTIME;
+    let found = statx(folder, name, AtFlags::SYMLINK_NOFOLLOW, wanted).ok()?;
+    let born = found.stx_btime;
+    (found.stx_mask & StatxFlags::BTIME.bits() != 0)
+        .then(|| format!("{}-{}.{}", found.stx_ino, born.tv_sec, born.tv_nsec))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn id_in(folder: &Dir, name: &OsStr) -> Option<String> {
+    let found = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+    let (born, nanos) = (found.st_birthtime, found.st_birthtime_nsec);
+    Some(format!("{}-{born}.{nanos}", found.st_ino))
 }
 
 /// Unix seconds, or `None` where the OS gives no modified time.
@@ -498,6 +526,32 @@ mod tests {
         assert_eq!(bytes, b"abcd");
         let error = read_at_most(&dir.open("a.txt").unwrap(), 3).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::FileTooLarge);
+    }
+
+    /// cap-std panics on the metadata of such a file, and the watcher calls
+    /// `file_id` on its only thread.
+    #[test]
+    fn a_file_with_the_oldest_modified_time_has_an_id() {
+        use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+        let tmp = crate::workspace::tempdir();
+        std::fs::create_dir(tmp.path().join("docs")).unwrap();
+        let dir = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        for path in ["a.md", "docs/a.md"] {
+            let file = tmp.path().join(path);
+            std::fs::write(&file, "").unwrap();
+            let oldest = Timespec {
+                tv_sec: i64::MIN,
+                tv_nsec: 0,
+            };
+            let times = Timestamps {
+                last_access: oldest,
+                last_modification: oldest,
+            };
+            utimensat(CWD, &file, &times, AtFlags::empty()).unwrap();
+            assert!(file_id(&dir, path).is_some(), "{path}");
+        }
+        assert_ne!(file_id(&dir, "a.md"), file_id(&dir, "docs/a.md"));
+        assert_eq!(file_id(&dir, "none.md"), None);
     }
 
     #[test]

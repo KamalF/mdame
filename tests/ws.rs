@@ -76,10 +76,10 @@ async fn file_change_reaches_the_tab_with_a_relative_path() {
     let text = next_text(&mut client).await;
     let changed = r#"{"type":"changed","path":"docs/a.md"}"#;
     // For some seconds after the creation of a file, FSEvents keeps
-    // reporting it.
-    let created = r#"{"type":"created","path":"docs/a.md"}"#;
+    // reporting it. The id of the file ends the event.
+    let created = r#"{"type":"created","path":"docs/a.md","id":""#;
     assert!(
-        text == changed || cfg!(target_os = "macos") && text == created,
+        text == changed || cfg!(target_os = "macos") && text.starts_with(created),
         "got {text}"
     );
 }
